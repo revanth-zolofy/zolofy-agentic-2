@@ -10,9 +10,22 @@ export async function GET() {
         endpoints: {
           zolly: '/api/zolly',
           mandate: '/api/mandate',
+          ucp_keys: '/.well-known/ucp-keys',
+          mandate_docs: '/api/docs/mandate',
+          cpq_docs: '/api/docs/cpq',
         },
       },
     },
+    services: [
+      {
+        name: 'zolofy-mcp',
+        transport: 'mcp',
+        endpoint: 'https://zolofy.co/api/mcp',
+        discovery: 'https://zolofy.co/api/mcp/tools',
+        description:
+          'Zolofy commerce capabilities exposed as MCP tools (list_products, resolve_price, create_checkout_mandate, validate_mandate).',
+      },
+    ],
   };
 
   return NextResponse.json(ucpProfile, {

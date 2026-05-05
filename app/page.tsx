@@ -66,12 +66,17 @@ type Mandate = {
     name: string;
     unit: string;
     quantity: number;
-    unit_price_minor: number;
-    total_minor: number;
+    pricing_model?: 'cpq_formula';
+    catalog_base_rate_minor: number;
+    cpq_line_total_minor: number;
     productId?: string;
     storeName?: string;
   }[];
-  total: { currency: string; amount_minor: number; signed_amount: number };
+  total: {
+    currency: string;
+    cpq_total_minor: number;
+    signed_cpq_total_minor: number;
+  };
   validity_window: { ttl_seconds: number; expires_at: string };
   merchant_authorization: string;
 };
@@ -2087,6 +2092,11 @@ const NAV_ITEMS = [
   { icon: '/symbols/icons8-home-100.png',          label: 'Home',          href: '/'        },
   { icon: '/symbols/icons8-time-machine-100.png',  label: 'Order History', href: '/orders'  },
   { icon: '/symbols/icons8-registration-100.png',  label: 'Profile',       href: '/profile' },
+  {
+    icon: '/symbols/icons8-developer-100.png',
+    label: 'Testbench',
+    href: '/testbench',
+  },
   { icon: '/symbols/icons8-briefcase-100.png',     label: 'Dev',           href: '/dev'     },
 ];
 
@@ -2295,7 +2305,7 @@ function MandateSheet({
   const secs = remaining % 60;
   const countdown = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 
-  const price    = mandate.total.amount_minor / 100;
+  const price = mandate.total.cpq_total_minor / 100;
   const currency = mandate.total.currency;
   const isBundle = mandate.bundle === true;
   const productName = isBundle
@@ -2431,7 +2441,7 @@ function MandateSheet({
                         fontVariantNumeric: 'tabular-nums',
                       }}
                     >
-                      {currency} {(li.total_minor / 100).toLocaleString()}
+                      {currency} {(li.cpq_line_total_minor / 100).toLocaleString()}
                     </div>
                   </div>
                 ))}
@@ -2659,7 +2669,7 @@ function MandateSheet({
                               flexShrink: 0,
                             }}
                           >
-                            {currency} {(li.total_minor / 100).toLocaleString()}
+                            {currency} {(li.cpq_line_total_minor / 100).toLocaleString()}
                           </span>
                         </div>
                       ))}
@@ -2712,7 +2722,7 @@ function MandateSheet({
                           flexShrink: 0,
                         }}
                       >
-                        {currency} {(mandate.line_items[0].total_minor / 100).toLocaleString()}
+                        {currency} {(mandate.line_items[0].cpq_line_total_minor / 100).toLocaleString()}
                       </span>
                     </div>
                   )}

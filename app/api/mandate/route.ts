@@ -3,9 +3,40 @@ import { ConvexHttpClient } from 'convex/browser';
 import { api } from '@/convex/_generated/api';
 import type { Id } from '@/convex/_generated/dataModel';
 import { Parser } from 'expr-eval';
-import { SignJWT, importPKCS8 } from 'jose';
+import { signMerchantMandateJwt } from './merchantSigning';
 
 export const runtime = 'nodejs';
+
+function isRs256Jwt(token: string): boolean {
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const b64 = parts[0].replace(/-/g, '+').replace(/_/g, '/');
+    const pad = '='.repeat((4 - (b64.length % 4)) % 4);
+    const header = JSON.parse(Buffer.from(b64 + pad, 'base64').toString('utf8')) as {
+      alg?: string;
+    };
+    return header.alg === 'RS256';
+  } catch {
+    return false;
+  }
+}
+
+function attachCpqDiagnosticsIfRequested(
+  request: NextRequest,
+  responsePayload: Record<string, unknown>,
+  digestHex: string,
+  merchantAuthorization: string
+): void {
+  if (request.headers.get('x-zolofy-cpq-diagnostics')?.trim() !== '1') return;
+  const rs256Signed =
+    merchantAuthorization !== 'demo-unsigned-mandate' &&
+    isRs256Jwt(merchantAuthorization);
+  responsePayload._cpq_server_trace = {
+    mandate_sha256: digestHex,
+    rs256_signed: rs256Signed,
+  };
+}
 
 function evaluateFormula(formula: string, scope: Record<string, number>): number {
   const parser = new Parser();
@@ -22,28 +53,46 @@ function evaluateFormula(formula: string, scope: Record<string, number>): number
   return result;
 }
 
+function validateVariableBounds(
+  variables: Record<string, number>,
+  config: { name: string; min: number; max: number }[]
+): string | null {
+  for (const row of config) {
+    const value = variables[row.name];
+    if (value === undefined) continue;
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      return `Variable "${row.name}" must be a finite number`;
+    }
+    if (value < row.min || value > row.max) {
+      return `Variable "${row.name}" must be between ${row.min} and ${row.max}`;
+    }
+  }
+  return null;
+}
+
 export async function POST(request: NextRequest) {
   const convexUrl = process.env.NEXT_PUBLIC_CONVEX_URL ?? process.env.CONVEX_URL;
   if (!convexUrl) {
-    return NextResponse.json({ error: 'NEXT_PUBLIC_CONVEX_URL is not configured' }, { status: 500 });
+    return NextResponse.json(
+      { error: 'NEXT_PUBLIC_CONVEX_URL is not configured' },
+      { status: 500 }
+    );
   }
 
-  // Normalize key: handle both real newlines and escaped \n from env serialization
-  const rawKey = (process.env.MERCHANT_PRIVATE_KEY || '')
-    .replace(/\\n/g, '\n')
-    .trim();
-  const privateKeyPem = rawKey || null;
-
   const body = await request.json();
-  const userIdentity = body.user_identity as { name: string; email: string; provider: string } | undefined;
+  const userIdentity = body.user_identity as
+    | { name: string; email: string; provider: string }
+    | undefined;
 
-  const itemsBody = body.items as Array<{
-    productId: string;
-    variables: Record<string, number>;
-    productName?: string;
-  }> | undefined;
+  const itemsBody = body.items as
+    | Array<{
+        productId: string;
+        variables: Record<string, number>;
+        productName?: string;
+      }>
+    | undefined;
 
-  // ── MULTI-ITEM / CART / BUNDLE PATH (one mandate, many line_items) ──
+  // ── MULTI-ITEM / CART / BUNDLE PATH ──
   if (Array.isArray(itemsBody) && itemsBody.length > 0) {
     const bundleName =
       typeof body.bundleName === 'string' && body.bundleName.trim()
@@ -60,13 +109,16 @@ export async function POST(request: NextRequest) {
       const now = Date.now();
       const ttlSeconds = 900;
       const expiresAt = now + ttlSeconds * 1000;
+      const issuedAtSec = Math.floor(now / 1000);
+      const expiresAtSec = Math.floor(expiresAt / 1000);
 
       const lineItems: {
         name: string;
         unit: string;
         quantity: number;
-        unit_price_minor: number;
-        total_minor: number;
+        pricing_model: 'cpq_formula';
+        catalog_base_rate_minor: number;
+        cpq_line_total_minor: number;
         productId: string;
         storeName: string;
       }[] = [];
@@ -76,13 +128,20 @@ export async function POST(request: NextRequest) {
 
       for (const item of items) {
         if (!item.productId || !item.variables) {
-          return NextResponse.json({ error: 'each item requires productId and variables' }, { status: 400 });
+          return NextResponse.json(
+            { error: 'each item requires productId and variables' },
+            { status: 400 }
+          );
         }
         const product = await client.query(api.merchantProducts.getById, {
           id: item.productId as Id<'merchantProducts'>,
         });
         if (!product) {
           return NextResponse.json({ error: `Product ${item.productId} not found` }, { status: 404 });
+        }
+        const boundsError = validateVariableBounds(item.variables, product.variables);
+        if (boundsError) {
+          return NextResponse.json({ error: boundsError }, { status: 400 });
         }
         if (!currency) {
           currency = product.currency;
@@ -114,8 +173,9 @@ export async function POST(request: NextRequest) {
           name: product.productName,
           unit: product.unit,
           quantity: 1,
-          unit_price_minor: Math.round(product.baseRate * 100),
-          total_minor: amountMinor,
+          pricing_model: 'cpq_formula',
+          catalog_base_rate_minor: Math.round(product.baseRate * 100),
+          cpq_line_total_minor: amountMinor,
           productId: item.productId,
           storeName: product.storeName,
         });
@@ -138,53 +198,56 @@ export async function POST(request: NextRequest) {
         line_items: lineItems,
         total: {
           currency,
-          amount_minor: totalAmountMinor,
-          signed_amount: totalAmountMinor,
+          cpq_total_minor: totalAmountMinor,
+          signed_cpq_total_minor: totalAmountMinor,
         },
         validity_window: {
           ttl_seconds: ttlSeconds,
           expires_at: new Date(expiresAt).toISOString(),
         },
-        ...(userIdentity && (userIdentity.email || userIdentity.name) ? {
-          identity: {
-            name: userIdentity.name,
-            email: userIdentity.email,
-            provider: userIdentity.provider || 'self-declared',
-          },
-        } : {}),
+        ...(userIdentity && (userIdentity.email || userIdentity.name)
+          ? {
+              identity: {
+                name: userIdentity.name,
+                email: userIdentity.email,
+                provider: userIdentity.provider || 'self-declared',
+              },
+            }
+          : {}),
       };
 
       const encoder = new TextEncoder();
-      const digestBuffer = await crypto.subtle.digest('SHA-256', encoder.encode(JSON.stringify(ap2Mandate)));
+      const digestBuffer = await crypto.subtle.digest(
+        'SHA-256',
+        encoder.encode(JSON.stringify(ap2Mandate))
+      );
       const digestHex = Array.from(new Uint8Array(digestBuffer))
         .map((b) => b.toString(16).padStart(2, '0'))
         .join('');
 
-      let merchant_authorization = 'demo-unsigned-mandate';
-      if (privateKeyPem) {
-        try {
-          const privateKey = await importPKCS8(privateKeyPem, 'RS256');
-          merchant_authorization = await new SignJWT({
-            mandate_id: mandateId,
-            mandate_sha256: digestHex,
-            amount_minor: totalAmountMinor,
-            currency,
-          })
-            .setProtectedHeader({ alg: 'RS256', typ: 'JWT' })
-            .setIssuedAt(Math.floor(now / 1000))
-            .setExpirationTime(Math.floor(expiresAt / 1000))
-            .setSubject(mandateId)
-            .sign(privateKey);
-        } catch (keyErr) {
-          const keyMsg = keyErr instanceof Error ? keyErr.message : String(keyErr);
-          console.warn('[mandate:bundle] key parsing/signing failed, using demo fallback:', keyMsg);
-          merchant_authorization = 'demo-unsigned-mandate';
-        }
-      } else {
-        console.warn('[mandate:bundle] MERCHANT_PRIVATE_KEY not set — using demo-unsigned-mandate');
+      let merchant_authorization: string;
+      try {
+        merchant_authorization = await signMerchantMandateJwt({
+          context: 'mandate:bundle',
+          mandateId,
+          digestHex,
+          amountMinor: totalAmountMinor,
+          currency,
+          issuedAtSec,
+          expiresAtSec,
+        });
+      } catch (signErr) {
+        const msg = signErr instanceof Error ? signErr.message : String(signErr);
+        console.error('[mandate:bundle] signing required but failed:', msg);
+        return NextResponse.json({ error: msg }, { status: 500 });
       }
 
-      return NextResponse.json({ ...ap2Mandate, merchant_authorization });
+      const bundleBody: Record<string, unknown> = {
+        ...ap2Mandate,
+        merchant_authorization,
+      };
+      attachCpqDiagnosticsIfRequested(request, bundleBody, digestHex, merchant_authorization);
+      return NextResponse.json(bundleBody);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       console.error('[mandate:bundle] error:', message);
@@ -192,7 +255,7 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // ── SINGLE PRODUCT PATH (unchanged) ──
+  // ── SINGLE PRODUCT PATH ──
   const productId = body.productId as string;
   const variables = body.variables as Record<string, number> | undefined;
 
@@ -206,15 +269,17 @@ export async function POST(request: NextRequest) {
   try {
     const client = new ConvexHttpClient(convexUrl);
 
-    // 1. Fetch product from Convex
     const product = await client.query(api.merchantProducts.getById, {
       id: productId as Id<'merchantProducts'>,
     });
     if (!product) {
       return NextResponse.json({ error: `Product ${productId} not found` }, { status: 404 });
     }
+    const boundsError = validateVariableBounds(variables, product.variables);
+    if (boundsError) {
+      return NextResponse.json({ error: boundsError }, { status: 400 });
+    }
 
-    // 2. Evaluate formula
     const constants = (product.constants ?? {}) as Record<string, number>;
     const scope: Record<string, number> = {
       ...constants,
@@ -223,10 +288,11 @@ export async function POST(request: NextRequest) {
     };
     const price = evaluateFormula(product.formula, scope);
 
-    // 3. Persist ephemeral SKU in Convex
     const now = Date.now();
     const ttlSeconds = 900;
     const expiresAt = now + ttlSeconds * 1000;
+    const issuedAtSec = Math.floor(now / 1000);
+    const expiresAtSec = Math.floor(expiresAt / 1000);
 
     const skuId = await client.mutation(api.ucp.createEphemeralSku, {
       productId: productId as Id<'merchantProducts'>,
@@ -240,7 +306,6 @@ export async function POST(request: NextRequest) {
     const mandateId = `cart_eph_${skuId}`;
     const amountMinor = Math.round(price * 100);
 
-    // 4. Build AP2 mandate object (used for SHA-256 and as the response body)
     const ap2Mandate = {
       ap2_version: '2026-04-08',
       mandate_type: 'cart',
@@ -254,62 +319,64 @@ export async function POST(request: NextRequest) {
           name: product.productName,
           unit: product.unit,
           quantity: 1,
-          unit_price_minor: Math.round(product.baseRate * 100),
-          total_minor: amountMinor,
+          pricing_model: 'cpq_formula' as const,
+          catalog_base_rate_minor: Math.round(product.baseRate * 100),
+          cpq_line_total_minor: amountMinor,
           storeName: product.storeName,
         },
       ],
       total: {
         currency: product.currency,
-        amount_minor: amountMinor,
-        signed_amount: amountMinor,
+        cpq_total_minor: amountMinor,
+        signed_cpq_total_minor: amountMinor,
       },
       validity_window: {
         ttl_seconds: ttlSeconds,
         expires_at: new Date(expiresAt).toISOString(),
       },
-      ...(userIdentity && (userIdentity.email || userIdentity.name) ? {
-        identity: {
-          name: userIdentity.name,
-          email: userIdentity.email,
-          provider: userIdentity.provider || 'self-declared',
-        },
-      } : {}),
+      ...(userIdentity && (userIdentity.email || userIdentity.name)
+        ? {
+            identity: {
+              name: userIdentity.name,
+              email: userIdentity.email,
+              provider: userIdentity.provider || 'self-declared',
+            },
+          }
+        : {}),
     };
 
-    // 5. SHA-256 hash of AP2 mandate
     const encoder = new TextEncoder();
-    const digestBuffer = await crypto.subtle.digest('SHA-256', encoder.encode(JSON.stringify(ap2Mandate)));
+    const digestBuffer = await crypto.subtle.digest(
+      'SHA-256',
+      encoder.encode(JSON.stringify(ap2Mandate))
+    );
     const digestHex = Array.from(new Uint8Array(digestBuffer))
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
 
-    // 6. Sign RS256 JWT — fall back to demo-unsigned-mandate on any key issue
-    let merchant_authorization = 'demo-unsigned-mandate';
-    if (privateKeyPem) {
-      try {
-        const privateKey = await importPKCS8(privateKeyPem, 'RS256');
-        merchant_authorization = await new SignJWT({
-          mandate_id: mandateId,
-          mandate_sha256: digestHex,
-          amount_minor: amountMinor,
-          currency: product.currency,
-        })
-          .setProtectedHeader({ alg: 'RS256', typ: 'JWT' })
-          .setIssuedAt(Math.floor(now / 1000))
-          .setExpirationTime(Math.floor(expiresAt / 1000))
-          .setSubject(mandateId)
-          .sign(privateKey);
-      } catch (keyErr) {
-        const keyMsg = keyErr instanceof Error ? keyErr.message : String(keyErr);
-        console.warn('[mandate] key parsing/signing failed, using demo fallback:', keyMsg);
-        merchant_authorization = 'demo-unsigned-mandate';
-      }
-    } else {
-      console.warn('[mandate] MERCHANT_PRIVATE_KEY not set — using demo-unsigned-mandate');
+    let merchant_authorization: string;
+    try {
+      merchant_authorization = await signMerchantMandateJwt({
+        context: 'mandate:single',
+        mandateId,
+        digestHex,
+        amountMinor,
+        currency: product.currency,
+        issuedAtSec,
+        expiresAtSec,
+      });
+    } catch (signErr) {
+      const msg = signErr instanceof Error ? signErr.message : String(signErr);
+      console.error('[mandate:single] signing required but failed:', msg);
+      return NextResponse.json({ error: msg }, { status: 500 });
     }
 
-    return NextResponse.json({ ...ap2Mandate, merchant_authorization });
+    const singleBody: Record<string, unknown> = {
+      ...ap2Mandate,
+      merchant_authorization,
+    };
+    attachCpqDiagnosticsIfRequested(request, singleBody, digestHex, merchant_authorization);
+    return NextResponse.json(singleBody);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error('[mandate] error:', message);

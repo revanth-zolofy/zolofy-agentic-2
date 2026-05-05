@@ -104,7 +104,12 @@
       "Bash(curl -s http://localhost:3000/api/seed)",
       "Bash(npx convex *)",
       "PowerShell(Stop-Process -Id 22852 -Force -ErrorAction SilentlyContinue)",
-      "Bash(npx next *)"
+      "Bash(npx next *)",
+      "Bash(findstr -i \"env\\\\|pem\\\\|private\")",
+      "Bash(python3 -c ' *)",
+      "Bash(python -c ' *)",
+      "Bash(curl -s http://localhost:3000/api/debug/merchant-key)",
+      "Bash(node -e \"const d=require\\('fs'\\).readFileSync\\('/dev/stdin','utf8'\\); const j=JSON.parse\\(d\\); console.log\\(JSON.stringify\\(j,null,2\\)\\);\")"
     ]
   }
 }

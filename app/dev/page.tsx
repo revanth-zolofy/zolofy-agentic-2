@@ -22,6 +22,11 @@ const NAV_ITEMS = [
   { icon: '/symbols/icons8-home-100.png',          label: 'Home',          href: '/'        },
   { icon: '/symbols/icons8-time-machine-100.png',  label: 'Order History', href: '/orders'  },
   { icon: '/symbols/icons8-registration-100.png',  label: 'Profile',       href: '/profile' },
+  {
+    icon: '/symbols/icons8-developer-100.png',
+    label: 'Testbench',
+    href: '/testbench',
+  },
   { icon: '/symbols/icons8-briefcase-100.png',     label: 'Dev',           href: '/dev'     },
 ];
 
@@ -300,6 +305,32 @@ export default function DevPage() {
                 </p>
                 <CodeBlock code={MANDATE_RESPONSE} label="mandate object" />
               </div>
+
+              {/* Agent Wallet Handoff */}
+              <div
+                style={{ flex: '1 1 220px', background: '#F9F9FB', borderRadius: 14, border: `1px solid ${SEPARATOR}`, padding: '22px 22px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <rect width="24" height="24" rx="6" fill="#FFF7ED" />
+                    <path d="M7 8h10M7 12h6M7 16h4" stroke="#9A3412" strokeWidth="2" strokeLinecap="round" />
+                    <path d="M16 14l2 2-2 2" stroke="#9A3412" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  <span style={{ background: '#FFF7ED', color: '#9A3412', fontSize: 11, fontWeight: 700, padding: '3px 9px', borderRadius: 20, letterSpacing: '0.04em' }}>
+                    Experimental
+                  </span>
+                </div>
+                <p style={{ margin: 0, fontSize: 14, fontWeight: 700, color: TEXT_PRIMARY, letterSpacing: '-0.01em' }}>Agent Wallet Handoff</p>
+                <p style={{ margin: 0, fontSize: 13, color: TEXT_SECONDARY, lineHeight: 1.5 }}>
+                  Convert a signed Zolofy mandate into a Stripe Link CLI spend request. Experimental — no payment executed.
+                </p>
+                <Link
+                  href="/dev/payment-handoff"
+                  style={{ fontSize: 13, fontWeight: 600, color: ACCENT, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4, marginTop: 4 }}
+                >
+                  View handoff →
+                </Link>
+              </div>
             </div>
           </SectionCard>
 
@@ -350,66 +381,123 @@ export default function DevPage() {
             <SectionSubtitle>Native client libraries are in development. Use the REST API directly in the meantime.</SectionSubtitle>
 
             <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-              {[
-                {
-                  name: 'JavaScript / TypeScript',
-                  icon: (
-                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                      <rect width="24" height="24" rx="4" fill="#F7DF1E" />
-                      <path d="M6.5 17.5c.4.7 1 1.2 1.9 1.2.9 0 1.4-.4 1.4-1 0-.7-.5-1-1.4-1.4l-.5-.2c-1.4-.6-2.3-1.4-2.3-3 0-1.5 1.1-2.6 2.9-2.6 1.3 0 2.2.4 2.8 1.5l-1.5 1c-.3-.6-.7-.8-1.3-.8-.6 0-1 .3-1 .9 0 .6.4.9 1.2 1.3l.5.2c1.6.7 2.5 1.5 2.5 3.1 0 1.8-1.4 2.8-3.3 2.8-1.8 0-3-.9-3.6-2.1l1.7-1zm7.5-7.5h2v6.3c0 2.8-1.3 3.9-3.3 3.9-.5 0-1.1-.1-1.5-.3l.3-1.7c.3.1.6.2.9.2.9 0 1.6-.4 1.6-1.8V10z" fill="#323330" />
-                    </svg>
-                  ),
-                  hint: 'npm install @zolofy/sdk',
-                },
-                {
-                  name: 'Python',
-                  icon: (
-                    <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true">
-                      <defs>
-                        <linearGradient id="py-a" x1="0" y1="0" x2="1" y2="1">
-                          <stop offset="0" stopColor="#5A9FD4" />
-                          <stop offset="1" stopColor="#306998" />
-                        </linearGradient>
-                        <linearGradient id="py-b" x1="0" y1="0" x2="1" y2="1">
-                          <stop offset="0" stopColor="#FFD43B" />
-                          <stop offset="1" stopColor="#FFE873" />
-                        </linearGradient>
-                      </defs>
-                      <path d="M11.9 2C7.5 2 7.8 3.9 7.8 3.9l.01 2h4.2v.6H5.8S3 6.2 3 10.6c0 4.5 2.5 4.3 2.5 4.3h1.5v-2.1s-.1-2.5 2.5-2.5h4.2s2.4.04 2.4-2.3V4.4S16.4 2 11.9 2zm-2.3 1.4c.4 0 .8.3.8.8s-.3.8-.8.8-.8-.3-.8-.8.4-.8.8-.8z" fill="url(#py-a)" />
-                      <path d="M12.1 22c4.4 0 4.1-1.9 4.1-1.9l-.01-2h-4.2v-.6h6.2s2.8.3 2.8-4.1c0-4.5-2.5-4.3-2.5-4.3h-1.5v2.1s.1 2.5-2.5 2.5H10.2s-2.4-.04-2.4 2.3v3.6S7.6 22 12.1 22zm2.3-1.4c-.4 0-.8-.3-.8-.8s.3-.8.8-.8.8.3.8.8-.4.8-.8.8z" fill="url(#py-b)" />
-                    </svg>
-                  ),
-                  hint: 'pip install zolofy',
-                },
-                {
-                  name: 'MCP Server',
-                  icon: (
-                    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                      <rect width="24" height="24" rx="6" fill={PILL_BG} />
-                      <path d="M7 8h10M7 12h7M7 16h4" stroke={ACCENT} strokeWidth="2" strokeLinecap="round" />
-                      <circle cx="18" cy="16" r="3" fill={ACCENT} />
-                      <path d="M17 16l.8.8 1.6-1.6" stroke="white" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  ),
-                  hint: 'npx @zolofy/mcp',
-                },
-              ].map(({ name, icon, hint }) => (
-                <div
-                  key={name}
-                  style={{ flex: '1 1 220px', background: '#F9F9FB', borderRadius: 14, border: `1px solid ${SEPARATOR}`, padding: '22px 22px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}
+              {/* JavaScript / TypeScript */}
+              <div
+                style={{ flex: '1 1 220px', background: '#F9F9FB', borderRadius: 14, border: `1px solid ${SEPARATOR}`, padding: '22px 22px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <rect width="24" height="24" rx="4" fill="#F7DF1E" />
+                    <path d="M6.5 17.5c.4.7 1 1.2 1.9 1.2.9 0 1.4-.4 1.4-1 0-.7-.5-1-1.4-1.4l-.5-.2c-1.4-.6-2.3-1.4-2.3-3 0-1.5 1.1-2.6 2.9-2.6 1.3 0 2.2.4 2.8 1.5l-1.5 1c-.3-.6-.7-.8-1.3-.8-.6 0-1 .3-1 .9 0 .6.4.9 1.2 1.3l.5.2c1.6.7 2.5 1.5 2.5 3.1 0 1.8-1.4 2.8-3.3 2.8-1.8 0-3-.9-3.6-2.1l1.7-1zm7.5-7.5h2v6.3c0 2.8-1.3 3.9-3.3 3.9-.5 0-1.1-.1-1.5-.3l.3-1.7c.3.1.6.2.9.2.9 0 1.6-.4 1.6-1.8V10z" fill="#323330" />
+                  </svg>
+                  <span style={{ background: PILL_BG, color: ACCENT, fontSize: 11, fontWeight: 700, padding: '3px 9px', borderRadius: 20, letterSpacing: '0.04em' }}>
+                    Coming in 2.1
+                  </span>
+                </div>
+                <p style={{ margin: 0, fontSize: 14, fontWeight: 700, color: TEXT_PRIMARY, letterSpacing: '-0.01em' }}>JavaScript / TypeScript</p>
+                <code style={{ fontSize: 12, color: TEXT_SECONDARY, fontFamily: "'SF Mono', 'Fira Code', monospace", background: '#EDEDF0', padding: '5px 9px', borderRadius: 6, display: 'block' }}>
+                  npm install @zolofy/sdk
+                </code>
+              </div>
+
+              {/* Python */}
+              <div
+                style={{ flex: '1 1 220px', background: '#F9F9FB', borderRadius: 14, border: `1px solid ${SEPARATOR}`, padding: '22px 22px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true">
+                    <defs>
+                      <linearGradient id="py-a" x1="0" y1="0" x2="1" y2="1">
+                        <stop offset="0" stopColor="#5A9FD4" />
+                        <stop offset="1" stopColor="#306998" />
+                      </linearGradient>
+                      <linearGradient id="py-b" x1="0" y1="0" x2="1" y2="1">
+                        <stop offset="0" stopColor="#FFD43B" />
+                        <stop offset="1" stopColor="#FFE873" />
+                      </linearGradient>
+                    </defs>
+                    <path d="M11.9 2C7.5 2 7.8 3.9 7.8 3.9l.01 2h4.2v.6H5.8S3 6.2 3 10.6c0 4.5 2.5 4.3 2.5 4.3h1.5v-2.1s-.1-2.5 2.5-2.5h4.2s2.4.04 2.4-2.3V4.4S16.4 2 11.9 2zm-2.3 1.4c.4 0 .8.3.8.8s-.3.8-.8.8-.8-.3-.8-.8.4-.8.8-.8z" fill="url(#py-a)" />
+                    <path d="M12.1 22c4.4 0 4.1-1.9 4.1-1.9l-.01-2h-4.2v-.6h6.2s2.8.3 2.8-4.1c0-4.5-2.5-4.3-2.5-4.3h-1.5v2.1s.1 2.5-2.5 2.5H10.2s-2.4-.04-2.4 2.3v3.6S7.6 22 12.1 22zm2.3-1.4c-.4 0-.8-.3-.8-.8s.3-.8.8-.8.8.3.8.8-.4.8-.8.8z" fill="url(#py-b)" />
+                  </svg>
+                  <span style={{ background: PILL_BG, color: ACCENT, fontSize: 11, fontWeight: 700, padding: '3px 9px', borderRadius: 20, letterSpacing: '0.04em' }}>
+                    Coming in 2.1
+                  </span>
+                </div>
+                <p style={{ margin: 0, fontSize: 14, fontWeight: 700, color: TEXT_PRIMARY, letterSpacing: '-0.01em' }}>Python</p>
+                <code style={{ fontSize: 12, color: TEXT_SECONDARY, fontFamily: "'SF Mono', 'Fira Code', monospace", background: '#EDEDF0', padding: '5px 9px', borderRadius: 6, display: 'block' }}>
+                  pip install zolofy
+                </code>
+              </div>
+
+              {/* MCP Server */}
+              <div
+                style={{ flex: '1 1 220px', background: '#F9F9FB', borderRadius: 14, border: `1px solid ${SEPARATOR}`, padding: '22px 22px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <rect width="24" height="24" rx="6" fill={PILL_BG} />
+                    <path d="M7 8h10M7 12h7M7 16h4" stroke={ACCENT} strokeWidth="2" strokeLinecap="round" />
+                    <circle cx="18" cy="16" r="3" fill={ACCENT} />
+                    <path d="M17 16l.8.8 1.6-1.6" stroke="white" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  <span style={{ background: '#EEF0FF', color: '#5C4EFF', fontSize: 11, fontWeight: 700, padding: '3px 9px', borderRadius: 20, letterSpacing: '0.04em' }}>
+                    Beta
+                  </span>
+                </div>
+                <p style={{ margin: 0, fontSize: 14, fontWeight: 700, color: TEXT_PRIMARY, letterSpacing: '-0.01em' }}>MCP Server</p>
+                <code style={{ fontSize: 12, color: TEXT_SECONDARY, fontFamily: "'SF Mono', 'Fira Code', monospace", background: '#EDEDF0', padding: '5px 9px', borderRadius: 6, display: 'block' }}>
+                  npx @zolofy/mcp
+                </code>
+                <p style={{ margin: 0, fontSize: 12, color: TEXT_SECONDARY, lineHeight: 1.5 }}>
+                  Endpoint: zolofy.co/api/mcp
+                </p>
+                <p style={{ margin: 0, fontSize: 12, color: TEXT_SECONDARY, lineHeight: 1.5 }}>
+                  Tools: list_products, resolve_price, create_checkout_mandate, validate_mandate
+                </p>
+                <Link
+                  href="/api/mcp/tools"
+                  style={{ fontSize: 13, fontWeight: 600, color: ACCENT, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4, marginTop: 4 }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    {icon}
-                    <span style={{ background: PILL_BG, color: ACCENT, fontSize: 11, fontWeight: 700, padding: '3px 9px', borderRadius: 20, letterSpacing: '0.04em' }}>
-                      Coming in 2.1
-                    </span>
-                  </div>
-                  <p style={{ margin: 0, fontSize: 14, fontWeight: 700, color: TEXT_PRIMARY, letterSpacing: '-0.01em' }}>{name}</p>
-                  <code style={{ fontSize: 12, color: TEXT_SECONDARY, fontFamily: "'SF Mono', 'Fira Code', monospace", background: '#EDEDF0', padding: '5px 9px', borderRadius: 6, display: 'block' }}>
-                    {hint}
+                  View docs →
+                </Link>
+              </div>
+
+              {/* REST API */}
+              <div
+                style={{ flex: '1 1 220px', background: '#F9F9FB', borderRadius: 14, border: `1px solid ${SEPARATOR}`, padding: '22px 22px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <rect width="24" height="24" rx="6" fill="#F0FDF4" />
+                    <path d="M7 12h10M12 7v10" stroke="#16A34A" strokeWidth="2" strokeLinecap="round" />
+                  </svg>
+                  <span style={{ background: '#F0FDF4', color: '#16A34A', fontSize: 11, fontWeight: 700, padding: '3px 9px', borderRadius: 20, letterSpacing: '0.04em' }}>
+                    Live
+                  </span>
+                </div>
+                <p style={{ margin: 0, fontSize: 14, fontWeight: 700, color: TEXT_PRIMARY, letterSpacing: '-0.01em' }}>REST API</p>
+                <p style={{ margin: 0, fontSize: 13, color: TEXT_SECONDARY, lineHeight: 1.5 }}>
+                  Two endpoints. No SDK needed.
+                </p>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <code style={{ fontSize: 11, color: TEXT_SECONDARY, fontFamily: "'SF Mono', 'Fira Code', monospace", background: '#EDEDF0', padding: '4px 8px', borderRadius: 4, display: 'block' }}>
+                    POST zolofy.co/api/zolly
+                  </code>
+                  <code style={{ fontSize: 11, color: TEXT_SECONDARY, fontFamily: "'SF Mono', 'Fira Code', monospace", background: '#EDEDF0', padding: '4px 8px', borderRadius: 4, display: 'block' }}>
+                    POST zolofy.co/api/mandate
                   </code>
                 </div>
-              ))}
+                <a
+                  href="#"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    document.querySelector('main')?.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  style={{ fontSize: 13, fontWeight: 600, color: ACCENT, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4, marginTop: 4, cursor: 'pointer' }}
+                >
+                  View docs ↑
+                </a>
+              </div>
             </div>
           </SectionCard>
 

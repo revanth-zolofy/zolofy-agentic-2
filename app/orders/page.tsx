@@ -74,6 +74,11 @@ const NAV_ITEMS = [
   { icon: '/symbols/icons8-home-100.png',          label: 'Home',          href: '/'        },
   { icon: '/symbols/icons8-time-machine-100.png',  label: 'Order History', href: '/orders'  },
   { icon: '/symbols/icons8-registration-100.png',  label: 'Profile',       href: '/profile' },
+  {
+    icon: '/symbols/icons8-developer-100.png',
+    label: 'Testbench',
+    href: '/testbench',
+  },
   { icon: '/symbols/icons8-briefcase-100.png',     label: 'Dev',           href: '/dev'     },
 ];
 
