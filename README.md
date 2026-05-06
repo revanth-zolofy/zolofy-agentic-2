@@ -17,11 +17,13 @@ Variables received
 -> Bounds validated
 -> Constants injected
 -> Formula evaluated
--> Amount converted to minor units
--> Mandate body hashed
+-> Amount to minor units
+-> Body hashed
 -> RS256 signed
 -> Validity window opened
 ```
+
+This is the core "not a wrapper" proof. Use everywhere.
 
 ## Why Zolofy exists
 
@@ -54,6 +56,8 @@ At no point does the LLM calculate or authorize price.
 - mandate JSON
 - 15-minute validity window
 
+`/dev/payment-handoff` is a Stripe Link mandate conversion prototype. It is experimental and US-only.
+
 A chatbot returns text. Zolofy returns a verifiable commerce object.
 
 ## Architecture
@@ -81,7 +85,7 @@ Buyer intent
 - UCP discovery profile
 - API docs for mandate and CPQ
 - testbench
-- MCP endpoint
+- MCP beta docs and tool surface
 
 ## Live endpoints
 
@@ -95,7 +99,7 @@ Buyer intent
 
 ## MCP / agent interface
 
-`/api/mcp` is implemented as a beta MCP interface for agent access.
+Zolofy's MCP surface is in beta. Tool docs are live at `/api/docs/mcp`.
 
 Tools:
 
@@ -104,14 +108,19 @@ Tools:
 - `create_checkout_mandate`
 - `validate_mandate`
 
-No npm package is required. Use the hosted endpoint directly.
+The hosted MCP endpoint is `/api/mcp`. Treat the overall MCP surface as beta.
+
+Zolofy is agent-readable through MCP, UCP discovery, public key verification, and `/llms.txt`.
+
+See [`docs/agent-integration.md`](docs/agent-integration.md) for the full external-agent integration guide, and run `npm run proof:agent` to drive the MCP endpoint end to end with no SDK.
 
 ## Security model
 
 - The LLM never calculates price.
 - The merchant formula is the source of truth.
 - The private key never leaves the server.
-- Production does not emit unsigned mandates.
+- PEM normalization is fixed.
+- Production fails closed and does not emit silent unsigned mandates.
 - The public key is available through `/.well-known/ucp-keys`.
 - Mandates expire after 900 seconds.
 
