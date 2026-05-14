@@ -93,6 +93,79 @@ export const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'create_commerce_trace',
+    description:
+      'Sign a commerce trace from an upstream provider (e.g. a Swiggy Instamart cart prepared by another MCP) with RS256, creating a verifiable approval boundary before user confirmation. Zolofy does not execute checkout, hold funds, or store provider credentials.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        provider: {
+          type: 'string',
+          description:
+            'Identifier of the upstream commerce provider whose cart this trace represents (e.g. "swiggy-instamart"). Does not imply partnership.',
+        },
+        vertical: {
+          type: 'string',
+          description: 'Commerce vertical, e.g. "grocery", "food", "rental".',
+        },
+        user_intent: {
+          type: 'string',
+          description:
+            'Verbatim or paraphrased natural-language buyer intent that produced the cart.',
+        },
+        constraints: {
+          type: 'object',
+          description:
+            'Free-form constraints captured from the user (delivery window, max total, dietary, etc.).',
+          additionalProperties: true,
+        },
+        selected_items: {
+          type: 'array',
+          description:
+            'Items currently in the cart, as resolved by the provider MCP. Zolofy does not validate or recompute prices.',
+          items: { type: 'object', additionalProperties: true },
+        },
+        cart_total: {
+          type: 'number',
+          description:
+            'Cart total in major units (e.g. 250.50). Bound into the signed trace as amount_minor.',
+        },
+        currency: {
+          type: 'string',
+          description: 'ISO 4217 currency code, e.g. "INR", "USD".',
+        },
+        tool_plan: {
+          type: 'array',
+          description:
+            'Ordered list of upstream MCP tool calls the agent used to build the cart. Recorded for auditability.',
+          items: { type: 'object', additionalProperties: true },
+        },
+        requires_user_confirmation: {
+          type: 'boolean',
+          description:
+            'Whether the agent must explicitly ask the user to approve this trace before any provider checkout call.',
+        },
+        expires_at: {
+          type: 'string',
+          description:
+            'Optional ISO-8601 expiry. Defaults to now + 900 seconds.',
+        },
+      },
+      required: [
+        'provider',
+        'vertical',
+        'user_intent',
+        'constraints',
+        'selected_items',
+        'cart_total',
+        'currency',
+        'tool_plan',
+        'requires_user_confirmation',
+      ],
+      additionalProperties: false,
+    },
+  },
 ] as const;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -410,6 +483,128 @@ export async function validateMandateImpl(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Tool 5: create_commerce_trace
+//
+// Signs an external-provider commerce trace (e.g. a Swiggy Instamart cart
+// prepared by another MCP) without touching the provider catalog. Zolofy does
+// not validate prices, call checkout, store credentials, or claim partnership
+// with any provider — it only binds the agent-supplied trace body to an RS256
+// signature with a short validity window so the user can approve a verifiable
+// object instead of an opaque cart.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type CreateCommerceTraceArgs = {
+  provider: string;
+  vertical: string;
+  user_intent: string;
+  constraints: Record<string, unknown>;
+  selected_items: unknown[];
+  cart_total: number;
+  currency: string;
+  tool_plan: unknown[];
+  requires_user_confirmation: boolean;
+  expires_at?: string;
+};
+
+export async function createCommerceTraceImpl(args: CreateCommerceTraceArgs) {
+  const requiredStrings = ['provider', 'vertical', 'user_intent', 'currency'] as const;
+  for (const k of requiredStrings) {
+    const v = args[k];
+    if (typeof v !== 'string' || !v.trim()) {
+      throw new Error(`${k} is required and must be a non-empty string`);
+    }
+  }
+  if (
+    typeof args.cart_total !== 'number' ||
+    !Number.isFinite(args.cart_total) ||
+    args.cart_total < 0
+  ) {
+    throw new Error(
+      'cart_total is required and must be a non-negative finite number'
+    );
+  }
+  if (typeof args.requires_user_confirmation !== 'boolean') {
+    throw new Error('requires_user_confirmation is required and must be a boolean');
+  }
+  if (
+    args.constraints === null ||
+    typeof args.constraints !== 'object' ||
+    Array.isArray(args.constraints)
+  ) {
+    throw new Error('constraints is required and must be an object');
+  }
+  if (!Array.isArray(args.selected_items)) {
+    throw new Error('selected_items is required and must be an array');
+  }
+  if (!Array.isArray(args.tool_plan)) {
+    throw new Error('tool_plan is required and must be an array');
+  }
+
+  const now = Date.now();
+  const defaultTtlSeconds = 900;
+  const expiresAtDate = args.expires_at
+    ? new Date(args.expires_at)
+    : new Date(now + defaultTtlSeconds * 1000);
+  if (Number.isNaN(expiresAtDate.getTime())) {
+    throw new Error('expires_at must be a valid ISO-8601 timestamp');
+  }
+  const expiresAtMs = expiresAtDate.getTime();
+  const expiresAtIso = expiresAtDate.toISOString();
+
+  const providerSlug = args.provider
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+  const traceUuid =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : Math.random().toString(36).slice(2);
+  const traceId = `trace_${providerSlug || 'provider'}_${traceUuid}`;
+
+  const amountMinor = Math.round(args.cart_total * 100);
+
+  const traceBody = {
+    trace_id: traceId,
+    provider: args.provider,
+    vertical: args.vertical,
+    user_intent: args.user_intent,
+    constraints: args.constraints,
+    selected_items: args.selected_items,
+    cart_total: args.cart_total,
+    currency: args.currency,
+    tool_plan: args.tool_plan,
+    requires_user_confirmation: args.requires_user_confirmation,
+    expires_at: expiresAtIso,
+  };
+
+  const encoder = new TextEncoder();
+  const digestBuffer = await crypto.subtle.digest(
+    'SHA-256',
+    encoder.encode(JSON.stringify(traceBody))
+  );
+  const traceSha256 = Array.from(new Uint8Array(digestBuffer))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+
+  const merchant_authorization = await signMerchantMandateJwt({
+    context: 'mcp:create_commerce_trace',
+    mandateId: traceId,
+    digestHex: traceSha256,
+    amountMinor,
+    currency: args.currency,
+    issuedAtSec: Math.floor(now / 1000),
+    expiresAtSec: Math.floor(expiresAtMs / 1000),
+  });
+
+  return {
+    ...traceBody,
+    trace_sha256: traceSha256,
+    merchant_authorization,
+    status: 'ready_for_user_confirmation' as const,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Tool dispatcher
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -426,6 +621,8 @@ export async function callTool(
       return createCheckoutMandateImpl(args as CreateCheckoutMandateArgs);
     case 'validate_mandate':
       return validateMandateImpl(args as ValidateMandateArgs);
+    case 'create_commerce_trace':
+      return createCommerceTraceImpl(args as CreateCommerceTraceArgs);
     default:
       throw new Error(`Unknown tool: ${name}`);
   }

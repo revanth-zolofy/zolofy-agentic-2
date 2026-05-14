@@ -8,7 +8,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "next lint",
-    "proof:agent": "npx tsx scripts/external-agent-proof.ts"
+    "proof:agent": "npx tsx scripts/external-agent-proof.ts",
+    "proof:trace": "npx tsx scripts/commerce-trace-proof.ts"
   },
   "keywords": [],
   "author": "",

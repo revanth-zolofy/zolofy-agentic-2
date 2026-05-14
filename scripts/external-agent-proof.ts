@@ -9,6 +9,8 @@
  *   ZOLOFY_MCP_URL=https://zolofy.co/api/mcp npm run proof:agent
  */
 
+export {}; // ensure this file is treated as an ES module, not a global script
+
 const ENDPOINT = process.env.ZOLOFY_MCP_URL ?? 'http://localhost:3000/api/mcp';
 
 type JsonRpcResponse<T = unknown> = {
