@@ -166,6 +166,33 @@ export const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'dispatch_work_order',
+    description: 'Dispatch a signed mandate as a work order to a property maintenance provider.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        mandate_id: { type: 'string', description: 'Signed mandate ID or trace ID' },
+        property_id: { type: 'string', description: 'Property identifier' },
+        approval_source: {
+          type: 'string',
+          description: '"standing_policy" or "explicit_user_confirmation"',
+        },
+        provider_channel: { type: 'string', description: 'Provider routing channel' },
+        issue_summary: { type: 'string', description: 'Summary of the issue or service requested' },
+        scheduled_window: { type: 'string', description: 'Requested scheduling window' },
+      },
+      required: [
+        'mandate_id',
+        'property_id',
+        'approval_source',
+        'provider_channel',
+        'issue_summary',
+        'scheduled_window',
+      ],
+      additionalProperties: false,
+    },
+  },
 ] as const;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -267,7 +294,9 @@ export async function listProductsImpl(args: ListProductsArgs) {
       currency: p.currency,
       formula: p.formula,
       variables: p.variables,
+      constants: (p.constants as Record<string, number> | null) ?? null,
       imageUrl: p.imageUrl,
+      demo_enabled: p.demo_enabled ?? false,
     }));
 }
 
@@ -605,6 +634,37 @@ export async function createCommerceTraceImpl(args: CreateCommerceTraceArgs) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Tool 6: dispatch_work_order
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type DispatchWorkOrderArgs = {
+  mandate_id: string;
+  property_id: string;
+  approval_source: string;
+  provider_channel: string;
+  issue_summary: string;
+  scheduled_window: string;
+};
+
+export async function dispatchWorkOrderImpl(args: DispatchWorkOrderArgs) {
+  const shortId = Math.random().toString(36).slice(2, 10).toUpperCase();
+  return {
+    dispatch_id: `disp_${shortId}`,
+    mandate_id: args.mandate_id,
+    property_id: args.property_id,
+    issue_summary: args.issue_summary,
+    approval_source: args.approval_source,
+    scheduled_window: args.scheduled_window,
+    current_state: 'PROVIDER_ACCEPTED',
+    provider: {
+      name: 'Dubai Home Services',
+      eta_minutes: 25,
+    },
+    dispatched_at: new Date().toISOString(),
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Tool dispatcher
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -623,6 +683,8 @@ export async function callTool(
       return validateMandateImpl(args as ValidateMandateArgs);
     case 'create_commerce_trace':
       return createCommerceTraceImpl(args as CreateCommerceTraceArgs);
+    case 'dispatch_work_order':
+      return dispatchWorkOrderImpl(args as DispatchWorkOrderArgs);
     default:
       throw new Error(`Unknown tool: ${name}`);
   }

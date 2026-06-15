@@ -39,6 +39,7 @@ type Product = {
   constants: Record<string, number>;
   imageUrl: string;
   developerNote: string;
+  demo_enabled?: boolean;
 };
 
 /* ------------------------------------------------------------------ */
@@ -228,6 +229,7 @@ export default function MerchantLab() {
   const [formula, setFormula] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [developerNote, setDeveloperNote] = useState('');
+  const [demoEnabled, setDemoEnabled] = useState(false);
 
   const [variables, setVariables] = useState<VariableRow[]>([
     { name: '', label: '', role: ROLES[0], min: '', max: '', hint: '' },
@@ -287,6 +289,7 @@ export default function MerchantLab() {
     setFormula(product.formula);
     setImageUrl(product.imageUrl ?? '');
     setDeveloperNote(product.developerNote ?? '');
+    setDemoEnabled(product.demo_enabled ?? false);
     setVariables(
       product.variables.length > 0
         ? product.variables.map((v) => ({
@@ -335,6 +338,7 @@ export default function MerchantLab() {
     setFormula('');
     setImageUrl('');
     setDeveloperNote('');
+    setDemoEnabled(false);
     setVariables([{ name: '', label: '', role: ROLES[0], min: '', max: '', hint: '' }]);
     setConstants([]);
     setError(null);
@@ -413,6 +417,7 @@ export default function MerchantLab() {
       constants: constantsObj,
       imageUrl: imageUrl,
       developerNote: developerNote.trim(),
+      demo_enabled: demoEnabled,
     };
 
     setSubmitting(true);
@@ -436,6 +441,7 @@ export default function MerchantLab() {
       setFormula('');
       setImageUrl('');
       setDeveloperNote('');
+      setDemoEnabled(false);
       setVariables([{ name: '', label: '', role: ROLES[0], min: '', max: '', hint: '' }]);
       setConstants([]);
       setSuccess(true);
@@ -786,6 +792,52 @@ export default function MerchantLab() {
                       placeholder="Internal notes"
                     />
                   </Field>
+
+                  {/* Show in demo toggle */}
+                  <div
+                    style={{
+                      marginTop: 16,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: '14px', fontWeight: 500 }}>Show in demo</div>
+                      <div style={{ fontSize: '12px', color: '#666' }}>
+                        Enable this product for zolofy.co/demo
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDemoEnabled(!demoEnabled)}
+                      aria-pressed={demoEnabled}
+                      style={{
+                        width: 44,
+                        height: 24,
+                        borderRadius: 12,
+                        border: 'none',
+                        cursor: 'pointer',
+                        background: demoEnabled ? '#7C3AED' : '#D1D5DB',
+                        transition: 'background 0.2s',
+                        position: 'relative',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: 18,
+                          height: 18,
+                          borderRadius: '50%',
+                          background: 'white',
+                          position: 'absolute',
+                          top: 3,
+                          left: demoEnabled ? 23 : 3,
+                          transition: 'left 0.2s',
+                        }}
+                      />
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -1233,9 +1285,30 @@ function LabProductCard({
           fontWeight: 500,
           color: COLORS.text,
           letterSpacing: '-0.01em',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
         }}
       >
         {product.productName}
+        {product.demo_enabled && (
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              height: 18,
+              padding: '0 7px',
+              borderRadius: 5,
+              background: '#EFF6FF',
+              color: '#1D4ED8',
+              fontSize: '10px',
+              fontWeight: 700,
+              letterSpacing: '0.04em',
+            }}
+          >
+            DEMO
+          </span>
+        )}
       </div>
       <div style={{ marginTop: 3, fontSize: '12px', color: COLORS.secondary }}>
         {product.storeName}

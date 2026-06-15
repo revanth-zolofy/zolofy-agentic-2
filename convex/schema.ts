@@ -23,6 +23,7 @@ export default defineSchema({
     constants: v.any(),
     imageUrl: v.string(),
     developerNote: v.string(),
+    demo_enabled: v.optional(v.boolean()),
   }),
 
   ephemeral_skus: defineTable({

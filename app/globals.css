@@ -32,6 +32,24 @@ input[data-z-chat-input]::placeholder {
   pointer-events: none;
 }
 
+/* Demo: rise/fade-in for popups, cards, and screen transitions */
+@keyframes z-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.z-rise {
+  animation: z-rise 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Demo: bottom sheet slide-up */
+@keyframes z-sheet-up {
+  from { transform: translateY(100%); }
+  to   { transform: translateY(0); }
+}
+.z-sheet-up {
+  animation: z-sheet-up 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 /* Category marquee */
 @keyframes marquee {
   from { transform: translateX(0); }

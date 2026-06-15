@@ -39,6 +39,7 @@ export const create = mutation({
     constants: v.any(),
     imageUrl: v.string(),
     developerNote: v.string(),
+    demo_enabled: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     return await ctx.db.insert('merchantProducts', args);
@@ -70,6 +71,7 @@ export const update = mutation({
     constants: v.any(),
     imageUrl: v.string(),
     developerNote: v.string(),
+    demo_enabled: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const { id, ...fields } = args;
