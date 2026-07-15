@@ -12,6 +12,7 @@
 /* ------------------------------------------------------------------ */
 
 import { useEffect, useRef, useState } from 'react';
+import MerchantOnboarding from './_components/onboarding';
 
 /* ── deterministic helpers ── */
 
@@ -374,6 +375,7 @@ export default function OpenCommercePage() {
               <a href="#traces" className="hover:text-zinc-950">Ledger</a>
               <a href="#mandates" className="hover:text-zinc-950">Mandates</a>
               <a href="#mcp" className="hover:text-zinc-950">MCP</a>
+              <a href="#merchants" className="hover:text-zinc-950">Merchants</a>
               <a href="#demo" className="hover:text-zinc-950">Demo</a>
             </div>
           </div>
@@ -884,6 +886,16 @@ failure_reason    null`}
             ))}
           </div>
         </div>
+      </section>
+
+      {/* ── merchant onboarding ── */}
+      <section id="merchants" className="mx-auto max-w-6xl scroll-mt-16 border-t border-zinc-200 px-5 py-12">
+        <SectionHead
+          kicker="merchants"
+          title="Onboard a merchant. Import its offerings. Publish a pilot."
+          sub="Create merchant → website → import public offerings → review → configure offering types → draft workspace → preview → publish later. Every merchant gets a schema-driven Merchant Lab, a draft contract, a pilot in draft status, and session/trace namespaces. Imported pricing and availability are flagged until the merchant confirms them."
+        />
+        <MerchantOnboarding />
       </section>
 
       {/* ── demo proof ── */}
