@@ -16,6 +16,15 @@ import type {
 } from '../_lib/types';
 import { fieldByKey, fmtMoney, hexId } from '../_lib/types';
 import { loadDraft, loadPublished, publish, saveDraft } from '../_lib/store';
+import {
+  CoreLocalRepositoryError,
+  browserStorage,
+  confirmCoreProjectionReview,
+  getCoreProjectionReview,
+  publishLegacyContractToCore,
+  type CoreProjectionReviewRecord,
+} from '../_lib/core-local-repositories';
+import { CoreAdapterError } from '../_lib/core-adapter';
 
 /** Fields still unreviewed across the draft (provenance-first, with
  *  needsConfirmation as back-compat fallback). */
@@ -261,14 +270,39 @@ export default function MerchantWorkspace({ slug }: { slug: string }) {
   const [loaded, setLoaded] = useState(false);
   const [activeType, setActiveType] = useState<string | null>(null);
   const [editing, setEditing] = useState<Offering | null | 'new'>(null);
+  const [coreFlowKey, setCoreFlowKey] = useState('');
+  const [coreReview, setCoreReview] = useState<CoreProjectionReviewRecord | null>(null);
+  const [coreStatus, setCoreStatus] = useState<string | null>(null);
+  const [publishing, setPublishing] = useState(false);
 
   useEffect(() => {
     const d = loadDraft(slug);
     setContract(d);
     setPublished(loadPublished(slug));
     setActiveType(d?.merchant.offeringTypes[0]?.key ?? null);
+    setCoreFlowKey(d?.merchant.flows?.length === 1 ? d.merchant.flows[0]!.key : '');
     setLoaded(true);
   }, [slug]);
+
+  useEffect(() => {
+    if (!contract || !coreFlowKey) {
+      setCoreReview(null);
+      return;
+    }
+    try {
+      setCoreReview(
+        getCoreProjectionReview(
+          browserStorage(),
+          contract.merchantSlug,
+          contract.version,
+          coreFlowKey,
+        ),
+      );
+    } catch (error) {
+      setCoreReview(null);
+      setCoreStatus(error instanceof Error ? error.message : 'Unable to read Core review state.');
+    }
+  }, [contract, coreFlowKey]);
 
   if (!loaded) {
     return <div className="p-10 text-center font-mono text-[12px] text-zinc-400">loading workspace…</div>;
@@ -294,6 +328,17 @@ export default function MerchantWorkspace({ slug }: { slug: string }) {
   const schema = m.offeringTypes.find((t) => t.key === activeType) ?? m.offeringTypes[0];
   const rows = contract.offerings.filter((o) => o.type === schema?.key);
   const toConfirm = countUnreviewed(contract.offerings);
+  const selectedCoreFlow = m.flows?.find((flow) => flow.key === coreFlowKey);
+  const projectedRuleCount = selectedCoreFlow?.slots.reduce(
+    (count, slot) =>
+      count +
+      (slot.required ? 1 : 0) +
+      (slot.enabledBy ? 1 : 0) +
+      (slot.filters?.length ?? 0) +
+      (slot.filterByVariable ? 1 : 0),
+    0,
+  ) ?? 0;
+  const projectedPolicyCount = selectedCoreFlow?.policyCategories?.length ?? 0;
 
   function mutate(next: CommerceContract) {
     const saved = saveDraft(next);
@@ -324,17 +369,70 @@ export default function MerchantWorkspace({ slug }: { slug: string }) {
     setEditing(null);
   }
 
-  function doPublish() {
-    if (!contract) return;
+  function explainCoreError(error: unknown): string {
+    if (error instanceof CoreAdapterError) {
+      return `Core adapter blocked publication: ${error.message}`;
+    }
+    if (error instanceof CoreLocalRepositoryError) {
+      const blockers = error.details?.blockers;
+      const count = Array.isArray(blockers) ? blockers.length : 0;
+      return count > 0
+        ? `Core publication blocked: ${count} commercial value(s) still lack merchant authority.`
+        : error.message;
+    }
+    return error instanceof Error ? error.message : 'Core publication failed closed.';
+  }
+
+  function confirmCoreProjection() {
+    if (!contract || !coreFlowKey) {
+      setCoreStatus('Select the exact buyer flow before confirming the Core projection.');
+      return;
+    }
+    try {
+      const evidence = confirmCoreProjectionReview(
+        browserStorage(),
+        contract.merchantSlug,
+        contract.version,
+        coreFlowKey,
+        new Date().toISOString(),
+      );
+      setCoreReview(evidence);
+      setCoreStatus('Currency and generated Core projection confirmed for this draft version.');
+    } catch (error) {
+      setCoreStatus(explainCoreError(error));
+    }
+  }
+
+  async function doPublish() {
+    if (!contract || publishing) return;
     const unreviewed = countUnreviewed(contract.offerings);
     if (unreviewed > 0) {
-      const ok = window.confirm(
-        `${unreviewed} imported value(s) are still unreviewed (prices, schedules and availability are estimates).\n\nPublish the contract anyway?`
+      setCoreStatus(
+        `Core publication blocked: review ${unreviewed} imported offering value(s) first.`,
       );
-      if (!ok) return;
+      return;
     }
-    const pub = publish(slug);
-    if (pub) setPublished(pub);
+    if (!coreFlowKey) {
+      setCoreStatus('Core publication blocked: select the exact buyer flow.');
+      return;
+    }
+    if (!coreReview) {
+      setCoreStatus('Core publication blocked: confirm currency and the generated projection.');
+      return;
+    }
+    setPublishing(true);
+    setCoreStatus(null);
+    try {
+      await publishLegacyContractToCore(contract, coreFlowKey, coreReview);
+      const pub = publish(slug);
+      if (!pub) throw new Error('Legacy publication storage failed.');
+      setPublished(pub);
+      setCoreStatus('Core contract validated, hashed and authority-gated. Published path is ready.');
+    } catch (error) {
+      setCoreStatus(explainCoreError(error));
+    } finally {
+      setPublishing(false);
+    }
   }
 
   return (
@@ -366,9 +464,9 @@ export default function MerchantWorkspace({ slug }: { slug: string }) {
             className="h-8 rounded-md border border-zinc-200 bg-white px-3 text-[12.5px] font-medium leading-8 text-zinc-700 hover:border-zinc-300">
             Open pilot
           </Link>
-          <button type="button" onClick={doPublish}
-            className="h-8 rounded-md bg-zinc-950 px-3 text-[12.5px] font-medium text-white hover:bg-zinc-800">
-            Publish contract
+          <button type="button" onClick={doPublish} disabled={publishing}
+            className="h-8 rounded-md bg-zinc-950 px-3 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50">
+            {publishing ? 'Publishing…' : 'Publish contract'}
           </button>
         </div>
       </div>
@@ -379,6 +477,71 @@ export default function MerchantWorkspace({ slug }: { slug: string }) {
           confirm, edit or reject each value before publishing.
         </div>
       )}
+
+      <div className="mb-5 rounded-lg border border-zinc-200 bg-white p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-[13.5px] font-semibold text-zinc-950">Core publication authority</h2>
+            <p className="mt-1 max-w-2xl text-[12px] leading-relaxed text-zinc-500">
+              Confirm the imported currency and generated buyer inputs, pricing, rules and policy
+              projection for this exact draft version. This does not confirm flagged offering values.
+            </p>
+          </div>
+          {coreReview ? (
+            <span className="rounded bg-emerald-50 px-2 py-1 font-mono text-[10.5px] text-emerald-700">
+              projection confirmed
+            </span>
+          ) : (
+            <span className="rounded bg-amber-50 px-2 py-1 font-mono text-[10.5px] text-amber-700">
+              confirmation required
+            </span>
+          )}
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-end gap-3">
+          <label className="block min-w-48">
+            <span className="mb-1 block text-[11px] font-medium text-zinc-500">Buyer flow</span>
+            <select
+              className={INPUT}
+              value={coreFlowKey}
+              onChange={(event) => {
+                setCoreFlowKey(event.target.value);
+                setCoreStatus(null);
+              }}
+            >
+              {(m.flows?.length ?? 0) !== 1 && <option value="">Select exact flow…</option>}
+              {(m.flows ?? []).map((flow) => (
+                <option key={flow.key} value={flow.key}>{flow.label}</option>
+              ))}
+            </select>
+          </label>
+          <div className="flex flex-wrap gap-1.5 text-[11px] text-zinc-600">
+            <span className="rounded bg-zinc-100 px-2 py-1">currency: {m.currency}</span>
+            <span className="rounded bg-zinc-100 px-2 py-1">inputs: {selectedCoreFlow?.variables.length ?? 0}</span>
+            <span className="rounded bg-zinc-100 px-2 py-1">pricing: {selectedCoreFlow?.slots.length ?? 0}</span>
+            <span className="rounded bg-zinc-100 px-2 py-1">rules: {projectedRuleCount}</span>
+            <span className="rounded bg-zinc-100 px-2 py-1">policy categories: {projectedPolicyCount}</span>
+          </div>
+          <button
+            type="button"
+            onClick={confirmCoreProjection}
+            disabled={!coreFlowKey || coreReview !== null}
+            className="h-9 rounded-md border border-zinc-300 bg-white px-3 text-[12px] font-medium text-zinc-800 hover:border-zinc-400 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {coreReview ? 'Confirmed for this version' : 'Confirm currency & projection'}
+          </button>
+        </div>
+        {coreStatus && (
+          <p className={cls(
+            'mt-3 text-[12px]',
+            /blocked|failed|unable|unavailable|not found/i.test(coreStatus)
+              ? 'text-red-700'
+              : 'text-emerald-700',
+          )}>
+            {coreStatus}
+          </p>
+        )}
+      </div>
 
       <div className="grid gap-5 lg:grid-cols-[200px_1fr]">
         {/* offering-type rail — generated from the merchant schema */}

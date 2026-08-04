@@ -11,12 +11,14 @@
 /* ------------------------------------------------------------------ */
 
 import { useMemo, useState } from 'react';
+import type { Quote } from '../../../packages/opencommerce-core/src/index';
 import type { CommerceContract, FlowVariable, PilotFlow } from '../_lib/types';
 import { fmtMoney, hexId } from '../_lib/types';
 import {
   missingRequired, parseIntent, resolveOffer,
   type ResolvedOffer, type VarMap,
 } from '../_lib/resolver';
+import { createPublishedCoreDraftQuote } from '../_lib/core-local-repositories';
 
 type Stage = 'intent' | 'vars' | 'offer' | 'booked';
 type Ev = { t: string; name: string; detail: string };
@@ -27,6 +29,17 @@ function cls(...items: Array<string | false | undefined>) {
 
 function now(): string {
   return new Date().toLocaleTimeString([], { hour12: false });
+}
+
+function formatCoreMoney(amountMinor: number, currency: string): string {
+  const amount = BigInt(amountMinor);
+  const zero = BigInt(0);
+  const base = BigInt(100);
+  const negative = amount < zero;
+  const absolute = negative ? -amount : amount;
+  const whole = absolute / base;
+  const fraction = String(absolute % base).padStart(2, '0');
+  return `${currency} ${negative ? '-' : ''}${whole}.${fraction}`;
 }
 
 const INPUT =
@@ -53,13 +66,15 @@ export default function PilotRuntime({
   const [bookingRef, setBookingRef] = useState<string | null>(null);
   const [events, setEvents] = useState<Ev[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
+  const [coreQuote, setCoreQuote] = useState<Quote | null>(null);
+  const [coreLoading, setCoreLoading] = useState(false);
 
   const flow: PilotFlow | undefined = flows.find((f) => f.key === flowKey);
 
   const offer: ResolvedOffer | null = useMemo(() => {
-    if (!flow || (stage !== 'offer' && stage !== 'booked')) return null;
+    if (channel !== 'draft' || !flow || (stage !== 'offer' && stage !== 'booked')) return null;
     return resolveOffer(contract, flow, vars, intentText, overrides);
-  }, [contract, flow, vars, intentText, overrides, stage]);
+  }, [channel, contract, flow, vars, intentText, overrides, stage]);
 
   function push(name: string, detail: string) {
     setEvents((prev) => [...prev, { t: now(), name, detail }]);
@@ -77,6 +92,8 @@ export default function PilotRuntime({
     setBookingRef(null);
     setEvents([]);
     setFormError(null);
+    setCoreQuote(null);
+    setCoreLoading(false);
   }
 
   /* ── transitions ── */
@@ -100,7 +117,41 @@ export default function PilotRuntime({
     setStage('vars');
   }
 
-  function confirmVariables() {
+  async function createCoreQuote(nextVars: VarMap, eventName: string, detail: string) {
+    if (!flow || coreLoading) return;
+    setCoreLoading(true);
+    setFormError(null);
+    try {
+      const rawInputs = Object.fromEntries(
+        Object.entries(nextVars).filter(([, value]) => value !== undefined && value !== ''),
+      );
+      const result = await createPublishedCoreDraftQuote(contract, flow.key, rawInputs);
+      for (const event of result.events) {
+        push(event.type.toUpperCase(), event.event_id);
+      }
+      if (result.status === 'missing_inputs') {
+        setFormError(`Please answer: ${result.missing.map((input) => input.label).join(', ')}`);
+        return;
+      }
+      if (result.status === 'unresolvable') {
+        setFormError(result.reasons.map((reason) => reason.detail).join(' '));
+        return;
+      }
+      setCoreQuote(result.quote);
+      setStage('offer');
+      push(
+        eventName,
+        `${detail} · ${result.quote.line_items.length} line(s) · ${formatCoreMoney(result.quote.total.amount_minor, result.quote.total.currency)}`,
+      );
+    } catch (error) {
+      setCoreQuote(null);
+      setFormError(error instanceof Error ? error.message : 'Core Quote creation failed closed.');
+    } finally {
+      setCoreLoading(false);
+    }
+  }
+
+  async function confirmVariables() {
     if (!flow) return;
     const missing = missingRequired(flow, vars);
     if (missing.length) {
@@ -115,6 +166,10 @@ export default function PilotRuntime({
         .map((v) => `${v.key}=${vars[v.key]}`)
         .join(' · ')
     );
+    if (channel === 'published') {
+      await createCoreQuote(vars, 'CORE_QUOTE_CREATED', 'awaiting merchant review');
+      return;
+    }
     const o = resolveOffer(contract, flow, vars, intentText, overrides);
     push('OFFER_RESOLVED', `${o.lines.length} inclusion(s) · total ${fmtMoney(o.total, o.currency)}`);
     setStage('offer');
@@ -275,10 +330,10 @@ export default function PilotRuntime({
           </div>
           {formError && <p className="mt-3 text-[12.5px] text-red-600">{formError}</p>}
           <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-            <button type="button" onClick={confirmVariables}
-              className="h-11 rounded-md px-6 text-[14px] font-semibold text-white"
+            <button type="button" onClick={confirmVariables} disabled={coreLoading}
+              className="h-11 rounded-md px-6 text-[14px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
               style={{ backgroundColor: accent }}>
-              Confirm & resolve offer
+              {coreLoading ? 'Creating review quote…' : channel === 'published' ? 'Create review quote' : 'Confirm & resolve offer'}
             </button>
             <button type="button" onClick={() => setStage('intent')}
               className="h-11 rounded-md border border-zinc-200 bg-white px-6 text-[14px] font-medium text-zinc-700">
@@ -288,8 +343,78 @@ export default function PilotRuntime({
         </div>
       )}
 
-      {/* ── stage: offer / booked ── */}
-      {flow && offer && (stage === 'offer' || stage === 'booked') && (
+      {/* ── published path: Core review Quote only ── */}
+      {channel === 'published' && flow && coreQuote && stage === 'offer' && (
+        <div className="space-y-4">
+          <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-zinc-50/60 px-4 py-2.5">
+              <span className="text-[13px] font-semibold text-zinc-950">Core review quote</span>
+              <span className="rounded bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800">
+                Awaiting merchant review
+              </span>
+            </div>
+            <div className="divide-y divide-zinc-100">
+              {coreQuote.line_items.map((line) => (
+                <div key={line.line_id} className="flex items-baseline justify-between gap-3 px-4 py-3">
+                  <div className="min-w-0">
+                    <span className="text-[11px] font-medium uppercase tracking-wide text-zinc-400">
+                      {line.offering_type}
+                    </span>
+                    <p className="text-[14px] font-semibold text-zinc-950">{line.name}</p>
+                    <p className="mt-0.5 font-mono text-[11px] text-zinc-500">
+                      {line.quantity_inputs.length > 0
+                        ? `quantity: ${line.quantity_inputs.join(' × ')}`
+                        : line.unit_note ?? 'fixed amount'}
+                    </p>
+                  </div>
+                  <p className="shrink-0 text-[14px] font-semibold tabular-nums text-zinc-950">
+                    {formatCoreMoney(line.amount.amount_minor, line.amount.currency)}
+                  </p>
+                </div>
+              ))}
+            </div>
+            <div className="flex items-center justify-between border-t border-zinc-200 bg-zinc-50/60 px-4 py-3">
+              <span className="text-[14px] font-semibold text-zinc-950">Total</span>
+              <span className="text-[18px] font-bold tabular-nums" style={{ color: accent }}>
+                {formatCoreMoney(coreQuote.total.amount_minor, coreQuote.total.currency)}
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
+            <p className="text-[13px] font-semibold text-amber-900">Awaiting merchant review</p>
+            <p className="mt-1 text-[12px] leading-relaxed text-amber-800">
+              This Quote is non-binding and has not been issued. No payment, booking or E-SKU was created.
+            </p>
+            <p className="mt-2 font-mono text-[10.5px] text-amber-700">
+              status: {coreQuote.status} · quote: {coreQuote.quote_id}
+            </p>
+          </div>
+
+          <details className="rounded-lg border border-zinc-200 bg-white">
+            <summary className="cursor-pointer px-4 py-3 text-[13px] font-medium text-zinc-700">
+              Revise details ({flow.variables.map((v) => v.label.toLowerCase()).join(', ')})
+            </summary>
+            <div className="border-t border-zinc-100 p-4">
+              <div className="grid gap-3.5 sm:grid-cols-2">
+                {flow.variables.map((v) => <VariableField key={v.key} v={v} />)}
+              </div>
+              {formError && <p className="mt-3 text-[12.5px] text-red-600">{formError}</p>}
+              <button
+                type="button"
+                disabled={coreLoading}
+                onClick={() => createCoreQuote(vars, 'CORE_QUOTE_REVISED', 'updated details')}
+                className="mt-4 h-10 rounded-md border border-zinc-200 bg-white px-5 text-[13px] font-medium text-zinc-700 hover:border-zinc-300 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {coreLoading ? 'Creating review quote…' : 'Create revised review quote'}
+              </button>
+            </div>
+          </details>
+        </div>
+      )}
+
+      {/* ── draft path: legacy offer / booked ── */}
+      {channel === 'draft' && flow && offer && (stage === 'offer' || stage === 'booked') && (
         <div className="space-y-4">
           {/* resolved offer */}
           <div className="overflow-hidden rounded-lg border border-zinc-200 bg-white">
