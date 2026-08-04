@@ -9,7 +9,9 @@
     "start": "next start",
     "lint": "next lint",
     "proof:agent": "npx tsx scripts/external-agent-proof.ts",
-    "proof:trace": "npx tsx scripts/commerce-trace-proof.ts"
+    "proof:trace": "npx tsx scripts/commerce-trace-proof.ts",
+    "test:core": "node --test \"packages/opencommerce-core/test/**/*.test.ts\"",
+    "typecheck:core": "tsc --noEmit -p packages/opencommerce-core/tsconfig.json && tsc --noEmit -p packages/opencommerce-core/tsconfig.test.json"
   },
   "keywords": [],
   "author": "",

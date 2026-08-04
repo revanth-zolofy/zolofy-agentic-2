@@ -1,0 +1,20 @@
+{
+  "name": "@opencommerce/core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Deterministic core for OpenCommerce: Commerce Contract v0, canonicalization, contract hashing, money primitives, and the publication trust gate. No I/O, no clock, no providers.",
+  "license": "ISC",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}
