@@ -8,6 +8,7 @@ import Link from 'next/link';
 import type { CommerceContract } from '../../_lib/types';
 import { loadDraft } from '../../_lib/store';
 import ContractView from '../../_components/contract-view';
+import PilotRuntime from '../../_components/pilot-runtime';
 
 export default function DraftPreviewPage({
   params,
@@ -37,7 +38,12 @@ export default function DraftPreviewPage({
         {!loaded ? (
           <p className="py-16 text-center font-mono text-[12px] text-zinc-400">loading draft…</p>
         ) : contract ? (
-          <ContractView contract={contract} mode="preview" />
+          <>
+            <div className="mb-8">
+              <PilotRuntime contract={contract} channel="draft" />
+            </div>
+            <ContractView contract={contract} mode="preview" />
+          </>
         ) : (
           <div className="py-16 text-center">
             <p className="font-mono text-[12px] text-zinc-400">no draft contract</p>

@@ -12,9 +12,28 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import type {
   CommerceContract, FieldSchema, Offering, OfferingTypeSchema, OfferingValues,
+  ProvenanceMap, ReviewStatus,
 } from '../_lib/types';
 import { fieldByKey, fmtMoney, hexId } from '../_lib/types';
 import { loadDraft, loadPublished, publish, saveDraft } from '../_lib/store';
+
+/** Fields still unreviewed across the draft (provenance-first, with
+ *  needsConfirmation as back-compat fallback). */
+function countUnreviewed(offerings: Offering[]): number {
+  return offerings.reduce((n, o) => {
+    if (o.provenance) {
+      return n + Object.values(o.provenance).filter((p) => p.reviewStatus === 'unreviewed').length;
+    }
+    return n + (o.needsConfirmation?.length ?? 0);
+  }, 0);
+}
+
+const STATUS_TONE: Record<ReviewStatus, string> = {
+  unreviewed: 'bg-amber-50 text-amber-700',
+  confirmed: 'bg-emerald-50 text-emerald-700',
+  edited: 'bg-sky-50 text-sky-700',
+  rejected: 'bg-zinc-100 text-zinc-500',
+};
 
 function cls(...items: Array<string | false | undefined>) {
   return items.filter(Boolean).join(' ');
@@ -59,11 +78,12 @@ function OfferingForm({
   contract: CommerceContract;
   schema: OfferingTypeSchema;
   offering: Offering | null; // null = create
-  onSave: (values: OfferingValues, clearedConfirmations: string[]) => void;
+  onSave: (values: OfferingValues, provenance: ProvenanceMap | undefined, needsConfirmation: string[]) => void;
   onDelete?: () => void;
   onCancel: () => void;
 }) {
   const [form, setForm] = useState<Record<string, string>>(() => toFormState(schema, offering));
+  const [decisions, setDecisions] = useState<Record<string, 'confirmed' | 'rejected'>>({});
   const [error, setError] = useState<string | null>(null);
 
   const relationOptions = useMemo(() => {
@@ -77,14 +97,46 @@ function OfferingForm({
     setForm((f) => ({ ...f, [key]: value }));
   }
 
+  function confirmField(key: string) {
+    setDecisions((d) => ({ ...d, [key]: 'confirmed' }));
+  }
+
+  function rejectField(key: string, f: FieldSchema) {
+    setDecisions((d) => ({ ...d, [key]: 'rejected' }));
+    set(key, f.type === 'boolean' ? 'false' : '');
+  }
+
   function renderField(f: FieldSchema) {
     const isRelation = schema.relation?.fieldKey === f.key;
-    const flagged = offering?.needsConfirmation?.includes(f.key);
+    const prov = offering?.provenance?.[f.key];
+    const decided = decisions[f.key] as ReviewStatus | undefined;
+    const status: ReviewStatus | null = decided ?? prov?.reviewStatus ?? null;
+    const flagged = !prov && offering?.needsConfirmation?.includes(f.key);
     return (
       <label key={f.key} className={cls('block', f.type === 'textarea' && 'sm:col-span-2')}>
-        <span className="mb-1 flex items-center gap-2 text-[12px] font-medium text-zinc-700">
+        <span className="mb-1 flex flex-wrap items-center gap-2 text-[12px] font-medium text-zinc-700">
           {f.label}
           {f.required && <span className="text-zinc-400">required</span>}
+          {prov && status && (
+            <span className={cls('rounded px-1.5 py-0.5 text-[10px] font-medium', STATUS_TONE[status])}>
+              {status}
+            </span>
+          )}
+          {prov && (
+            <span className={cls('rounded px-1.5 py-0.5 font-mono text-[10px]',
+              prov.confidence === 'high' ? 'bg-emerald-50 text-emerald-700'
+                : prov.confidence === 'medium' ? 'bg-amber-50 text-amber-700' : 'bg-red-50 text-red-700')}>
+              {prov.confidence}
+            </span>
+          )}
+          {prov && status === 'unreviewed' && (
+            <span className="ml-auto flex gap-2 text-[11px] font-medium">
+              <button type="button" onClick={(e) => { e.preventDefault(); confirmField(f.key); }}
+                className="text-emerald-700 underline decoration-emerald-300 underline-offset-2">confirm</button>
+              <button type="button" onClick={(e) => { e.preventDefault(); rejectField(f.key, f); }}
+                className="text-red-700 underline decoration-red-300 underline-offset-2">reject</button>
+            </span>
+          )}
           {flagged && (
             <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
               imported — confirm
@@ -123,6 +175,15 @@ function OfferingForm({
           />
         )}
         {f.help && f.type !== 'tags' && <span className="mt-1 block text-[11px] text-zinc-400">{f.help}</span>}
+        {prov && (
+          <span className="mt-1 block truncate text-[11px] text-zinc-400">
+            <a href={prov.sourceUrl} target="_blank" rel="noreferrer"
+              className="underline decoration-zinc-300 underline-offset-2 hover:text-zinc-700">
+              {prov.sourceTitle || prov.sourceUrl}
+            </a>
+            {prov.sourceExcerpt && <span title={prov.sourceExcerpt}> · “{prov.sourceExcerpt.slice(0, 90)}{prov.sourceExcerpt.length > 90 ? '…' : ''}”</span>}
+          </span>
+        )}
       </label>
     );
   }
@@ -134,12 +195,28 @@ function OfferingForm({
         return;
       }
     }
-    // Editing a flagged field counts as merchant confirmation of it.
-    const cleared = (offering?.needsConfirmation ?? []).filter((k) => {
-      const before = toFormState(schema, offering)[k];
-      return form[k] !== before;
+    const initial = toFormState(schema, offering);
+
+    /* fold review decisions and edits into provenance */
+    let provenance: ProvenanceMap | undefined;
+    if (offering?.provenance) {
+      provenance = {};
+      for (const [key, prov] of Object.entries(offering.provenance)) {
+        const decided = decisions[key];
+        const edited = form[key] !== initial[key];
+        const reviewStatus: ReviewStatus = decided ?? (edited ? 'edited' : prov.reviewStatus);
+        provenance[key] = { ...prov, reviewStatus };
+      }
+    }
+
+    /* needsConfirmation stays in sync: only still-unreviewed fields keep the flag */
+    const needsConfirmation = (offering?.needsConfirmation ?? []).filter((k) => {
+      const status = provenance?.[k]?.reviewStatus;
+      if (status) return status === 'unreviewed';
+      return form[k] === initial[k]; // legacy path: editing clears the flag
     });
-    onSave(fromFormState(schema, form), cleared);
+
+    onSave(fromFormState(schema, form), provenance, needsConfirmation);
   }
 
   return (
@@ -216,24 +293,25 @@ export default function MerchantWorkspace({ slug }: { slug: string }) {
   const m = contract.merchant;
   const schema = m.offeringTypes.find((t) => t.key === activeType) ?? m.offeringTypes[0];
   const rows = contract.offerings.filter((o) => o.type === schema?.key);
-  const toConfirm = contract.offerings.reduce((n, o) => n + (o.needsConfirmation?.length ?? 0), 0);
+  const toConfirm = countUnreviewed(contract.offerings);
 
   function mutate(next: CommerceContract) {
     const saved = saveDraft(next);
     setContract(saved);
   }
 
-  function upsertOffering(values: OfferingValues, cleared: string[]) {
+  function upsertOffering(values: OfferingValues, provenance: ProvenanceMap | undefined, needsConfirmation: string[]) {
     if (!contract || !schema) return;
     if (editing === 'new') {
       const off: Offering = { id: `off_${schema.key}_${hexId(6)}`, type: schema.key, status: 'active', values };
       mutate({ ...contract, offerings: [...contract.offerings, off] });
     } else if (editing) {
-      const nc = (editing.needsConfirmation ?? []).filter((k) => !cleared.includes(k));
       mutate({
         ...contract,
         offerings: contract.offerings.map((o) =>
-          o.id === editing.id ? { ...o, values, needsConfirmation: nc.length ? nc : undefined } : o
+          o.id === editing.id
+            ? { ...o, values, provenance: provenance ?? o.provenance, needsConfirmation: needsConfirmation.length ? needsConfirmation : undefined }
+            : o
         ),
       });
     }
@@ -247,6 +325,14 @@ export default function MerchantWorkspace({ slug }: { slug: string }) {
   }
 
   function doPublish() {
+    if (!contract) return;
+    const unreviewed = countUnreviewed(contract.offerings);
+    if (unreviewed > 0) {
+      const ok = window.confirm(
+        `${unreviewed} imported value(s) are still unreviewed (prices, schedules and availability are estimates).\n\nPublish the contract anyway?`
+      );
+      if (!ok) return;
+    }
     const pub = publish(slug);
     if (pub) setPublished(pub);
   }
@@ -289,8 +375,8 @@ export default function MerchantWorkspace({ slug }: { slug: string }) {
 
       {toConfirm > 0 && (
         <div className="mb-5 rounded-md border border-amber-200 bg-amber-50 px-4 py-2.5 text-[12px] text-amber-800">
-          {toConfirm} imported value(s) still need merchant confirmation. Edit and save the flagged
-          fields to confirm them before publishing.
+          {toConfirm} imported value(s) still need merchant review. Open the flagged offerings to
+          confirm, edit or reject each value before publishing.
         </div>
       )}
 

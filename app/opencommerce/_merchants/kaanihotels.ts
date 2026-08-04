@@ -10,7 +10,7 @@
 /*  merchant confirmation. No affiliation or partnership implied.     */
 /* ------------------------------------------------------------------ */
 
-import type { ImportSource, Offering, OfferingTypeSchema } from '../_lib/types';
+import type { ImportSource, Offering, OfferingTypeSchema, PilotFlow } from '../_lib/types';
 
 const offeringTypes: OfferingTypeSchema[] = [
   {
@@ -238,6 +238,16 @@ const offerings: Offering[] = [
     needsConfirmation: ['price'],
     values: { name: 'Early Check-in', unit: 'per stay', price: 40 },
   },
+  {
+    id: 'off_add_spa_session', type: 'addons', status: 'active',
+    needsConfirmation: ['price'],
+    values: { name: 'Couple Spa Session', unit: 'per session', price: 90 },
+  },
+  {
+    id: 'off_add_private_dining', type: 'addons', status: 'active',
+    needsConfirmation: ['price'],
+    values: { name: 'Private Beach Dining', unit: 'per dinner', price: 120 },
+  },
   /* dining & spa */
   {
     id: 'off_ds_rooftop', type: 'dining_spa', status: 'active',
@@ -279,6 +289,145 @@ const offerings: Offering[] = [
   },
 ];
 
+/* ── configured agent flows (pure data — rendered by the generic runtime) ── */
+
+const flows: PilotFlow[] = [
+  {
+    key: 'stay',
+    label: 'Personalized Maldives stay',
+    description: 'Tell the agent what kind of stay you want. It resolves rooms, transfers, experiences, and extras against merchant rules.',
+    samplePrompts: [
+      'Plan a four-night honeymoon for two under $1,500 with transfers, an excursion, spa and private dining.',
+      'Family week for 4 people with transfers and a whale shark trip',
+      '3 nights for two on a budget with snorkeling',
+    ],
+    variables: [
+      {
+        key: 'nights', label: 'Nights', type: 'number', required: true, min: 1, max: 14,
+        question: 'How many nights will you stay?',
+        parse: { patterns: ['(\\w+)[- ]?night'] },
+      },
+      {
+        key: 'guests', label: 'Guests', type: 'number', required: true, min: 1, max: 6,
+        question: 'How many guests are travelling?',
+        parse: { patterns: ['\\bfor (\\w+)\\b', '(\\d+)\\s*(?:people|guests|pax|adults)'] },
+      },
+      {
+        key: 'budget', label: 'Budget cap (USD)', type: 'number', min: 100, max: 20000,
+        question: 'Do you have a budget cap in USD? (optional)',
+        parse: { patterns: ['under\\s*\\$?([\\d,]+)', 'budget\\s*(?:of\\s*)?\\$?([\\d,]+)', '\\$([\\d,]+)'] },
+      },
+      {
+        key: 'occasion', label: 'Occasion', type: 'select',
+        options: ['Honeymoon', 'Family', 'Diving', 'Leisure'], default: 'Leisure',
+        question: 'What is the occasion?',
+        parse: { keywordMap: { honeymoon: 'Honeymoon', anniversary: 'Honeymoon', family: 'Family', kids: 'Family', diving: 'Diving', dive: 'Diving' } },
+      },
+      {
+        key: 'include_transfers', label: 'Airport transfers', type: 'boolean', default: false,
+        question: 'Include airport transfers?',
+        parse: { keywords: ['transfer', 'airport'] },
+      },
+      {
+        key: 'include_excursion', label: 'Excursion', type: 'boolean', default: false,
+        question: 'Include an excursion?',
+        parse: { keywords: ['excursion', 'snorkel', 'whale', 'sandbank', 'picnic', 'fishing', 'trip'] },
+      },
+      {
+        key: 'include_spa', label: 'Spa', type: 'boolean', default: false,
+        question: 'Include a spa session?',
+        parse: { keywords: ['spa', 'massage'] },
+      },
+      {
+        key: 'include_dining', label: 'Private dining', type: 'boolean', default: false,
+        question: 'Include private dining?',
+        parse: { keywords: ['dining', 'dinner'] },
+      },
+    ],
+    slots: [
+      {
+        key: 'room', label: 'Room', offeringType: 'rooms', required: true,
+        filters: [{ field: 'sleeps', op: 'gte', valueFrom: 'guests' }],
+        keywordBoost: true,
+        prefer: [{ field: 'sea_view', direction: 'desc' }, { field: 'base_rate', direction: 'asc' }],
+        price: { field: 'base_rate', multiplyBy: ['nights'], unitNote: 'per night' },
+        assumption: 'Room is held as a booking request only — no live availability was checked.',
+      },
+      {
+        key: 'transfers', label: 'Airport transfers', offeringType: 'transfers', enabledBy: 'include_transfers',
+        filters: [{ field: 'capacity', op: 'gte', valueFrom: 'guests' }],
+        prefer: [{ field: 'price', direction: 'desc' }],
+        price: { field: 'price', multiplyBy: ['guests'], factor: 2, unitNote: 'per person, round trip' },
+        assumption: 'Round-trip airport transfers assumed.',
+      },
+      {
+        key: 'excursion', label: 'Excursion', offeringType: 'experiences', enabledBy: 'include_excursion',
+        keywordBoost: true,
+        prefer: [{ field: 'price', direction: 'desc' }],
+        price: { field: 'price', multiplyBy: ['guests'], unitNote: 'per person' },
+      },
+      {
+        key: 'spa', label: 'Spa', offeringType: 'addons', enabledBy: 'include_spa',
+        filters: [{ field: 'name', op: 'includes', value: 'Spa' }],
+        price: { field: 'price', unitNote: 'per session' },
+      },
+      {
+        key: 'dining', label: 'Private dining', offeringType: 'addons', enabledBy: 'include_dining',
+        filters: [{ field: 'name', op: 'includes', value: 'Dining' }],
+        price: { field: 'price', unitNote: 'per dinner' },
+      },
+    ],
+    budgetVariable: 'budget',
+    policyCategories: ['Cancellation', 'Check-in', 'Children'],
+    handoff: {
+      label: 'Booking request to merchant',
+      note: 'Sends a simulated booking request for merchant confirmation. No payment is taken, no inventory is held, and no real booking is made — unofficial demo.',
+    },
+  },
+  {
+    key: 'transfer',
+    label: 'Airport transfer resolver',
+    description: 'Resolve an airport transfer against capacity and vehicle rules.',
+    samplePrompts: [
+      'Airport transfer for 3 people by speedboat',
+      'Round trip transfers for two',
+    ],
+    variables: [
+      {
+        key: 'guests', label: 'Passengers', type: 'number', required: true, min: 1, max: 20,
+        question: 'How many passengers?',
+        parse: { patterns: ['\\bfor (\\w+)\\b', '(\\d+)\\s*(?:people|pax|passengers|guests)'] },
+      },
+      {
+        key: 'vehicle', label: 'Vehicle preference', type: 'select',
+        options: ['Speedboat', 'Public ferry'],
+        question: 'Any vehicle preference? (optional)',
+        parse: { keywordMap: { speedboat: 'Speedboat', ferry: 'Public ferry' } },
+      },
+      {
+        key: 'round_trip', label: 'Round trip', type: 'boolean', default: false,
+        question: 'Is this a round trip?',
+        parse: { keywords: ['round', 'return', 'both ways'] },
+      },
+    ],
+    slots: [
+      {
+        key: 'transfer', label: 'Transfer', offeringType: 'transfers', required: true,
+        filters: [{ field: 'capacity', op: 'gte', valueFrom: 'guests' }],
+        filterByVariable: { field: 'vehicle', variable: 'vehicle' },
+        prefer: [{ field: 'price', direction: 'desc' }],
+        price: { field: 'price', multiplyBy: ['guests'], factorWhen: { variable: 'round_trip', factor: 2 }, unitNote: 'per person' },
+        assumption: 'Pickup time is coordinated by the merchant after confirmation.',
+      },
+    ],
+    policyCategories: ['Check-in'],
+    handoff: {
+      label: 'Transfer request to merchant',
+      note: 'Sends a simulated transfer request for merchant confirmation. No payment or dispatch — unofficial demo.',
+    },
+  },
+];
+
 export const kaaniHotelsSource: ImportSource = {
   domains: ['kaanihotels.com', 'www.kaanihotels.com', 'kaani.com.mv'],
   suggestedSlug: 'kaanihotels',
@@ -290,4 +439,6 @@ export const kaaniHotelsSource: ImportSource = {
     'Demo configuration curated from public information. Not affiliated with or endorsed by Kaani Hotels. Pricing and availability are estimates and require merchant confirmation. No real bookings or payments.',
   offeringTypes,
   offerings,
+  theme: { accent: '#0E7490' },
+  flows,
 };

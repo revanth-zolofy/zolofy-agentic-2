@@ -9,6 +9,7 @@ import Link from 'next/link';
 import type { CommerceContract, MerchantConfig } from '../../opencommerce/_lib/types';
 import { getMerchant, loadPublished } from '../../opencommerce/_lib/store';
 import ContractView from '../../opencommerce/_components/contract-view';
+import PilotRuntime from '../../opencommerce/_components/pilot-runtime';
 
 export default function PilotPage({
   params,
@@ -40,7 +41,17 @@ export default function PilotPage({
         {!loaded ? (
           <p className="py-16 text-center font-mono text-[12px] text-zinc-400">loading pilot…</p>
         ) : contract ? (
-          <ContractView contract={contract} mode="pilot" />
+          <>
+            <PilotRuntime contract={contract} channel="published" />
+            <details className="mx-auto mt-8 max-w-2xl">
+              <summary className="cursor-pointer text-[13px] font-medium text-zinc-500 hover:text-zinc-800">
+                Browse the full catalog
+              </summary>
+              <div className="mt-4">
+                <ContractView contract={contract} mode="pilot" />
+              </div>
+            </details>
+          </>
         ) : merchant ? (
           <div className="py-16 text-center">
             <span className="rounded bg-amber-50 px-2 py-1 font-mono text-[11px] font-medium text-amber-700">

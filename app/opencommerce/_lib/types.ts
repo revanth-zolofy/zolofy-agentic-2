@@ -32,14 +32,46 @@ export type OfferingTypeSchema = {
 
 export type OfferingValues = Record<string, string | number | boolean | string[]>;
 
+/* ── per-field provenance (Import Pipeline v1) ── */
+
+export type ProvenanceProvider = 'firecrawl' | 'curated' | 'manual';
+export type ProvenanceConfidence = 'high' | 'medium' | 'low';
+export type ReviewStatus = 'unreviewed' | 'confirmed' | 'edited' | 'rejected';
+
+export type FieldProvenance = {
+  sourceUrl: string;
+  sourceTitle?: string;
+  /** short quote from the source page (never full page content) */
+  sourceExcerpt?: string;
+  confidence: ProvenanceConfidence;
+  reviewStatus: ReviewStatus;
+  provider: ProvenanceProvider;
+  extractedAt: string;
+  /** sha-256 of the source page content at extraction time */
+  contentHash?: string;
+};
+
+export type ProvenanceMap = Record<string, FieldProvenance>;
+
 export type Offering = {
   id: string;
   type: string;
   status: 'active' | 'inactive';
-  /** field keys whose imported values are uncertain (pricing, availability, …) */
+  /** field keys whose imported values are uncertain (pricing, availability, …).
+   *  Derived from provenance for imported offerings; kept for back-compat. */
   needsConfirmation?: string[];
   values: OfferingValues;
+  /** per-field extraction provenance, keyed by field key */
+  provenance?: ProvenanceMap;
 };
+
+/** Field keys that always require merchant review when imported:
+ *  prices, rates, schedules, capacity and anything availability-like.
+ *  Live availability is never inferred — these are estimates only. */
+export function fieldRequiresReview(key: string, type?: FieldType): boolean {
+  if (type === 'money') return true;
+  return /price|rate|fee|cost|amount|schedule|time|hour|availab|capacity|sleeps|nights/i.test(key);
+}
 
 export type MerchantConfig = {
   slug: string;
@@ -51,8 +83,79 @@ export type MerchantConfig = {
   disclaimer: string;
   offeringTypes: OfferingTypeSchema[];
   namespaces: { sessions: string; traces: string };
-  source: 'curated_import' | 'starter_template';
+  source: 'website_import' | 'curated_import' | 'starter_template';
   createdAt: string;
+  /** brand theme applied by the generic pilot runtime */
+  theme?: { accent: string };
+  /** configured agent flows rendered by the generic pilot runtime */
+  flows?: PilotFlow[];
+  /** provenance for merchant-level imported fields (name, tagline, location, currency) */
+  provenance?: ProvenanceMap;
+};
+
+/* ── pilot runtime configuration (pure data — the runtime is generic) ── */
+
+export type FlowVariable = {
+  key: string;
+  label: string;
+  type: 'number' | 'select' | 'boolean';
+  required?: boolean;
+  min?: number;
+  max?: number;
+  options?: string[];
+  /** focused question the agent asks when the value is missing */
+  question: string;
+  default?: string | number | boolean;
+  /** deterministic intent extraction rules — no LLM involved */
+  parse?: {
+    patterns?: string[];                 // regex strings; first capture group
+    keywords?: string[];                 // boolean: true if any keyword present
+    keywordMap?: Record<string, string>; // select: keyword → option value
+  };
+};
+
+export type SlotFilter = {
+  field: string;
+  op: 'lte' | 'gte' | 'eq' | 'includes';
+  value?: string | number | boolean;
+  /** compare against a collected variable instead of a fixed value */
+  valueFrom?: string;
+};
+
+export type OfferSlot = {
+  key: string;
+  label: string;
+  offeringType: string;
+  required?: boolean;
+  /** boolean variable that switches this slot on/off */
+  enabledBy?: string;
+  filters?: SlotFilter[];
+  /** equality filter applied only when the variable has a value */
+  filterByVariable?: { field: string; variable: string };
+  /** rank candidates by how many of their name words appear in the intent */
+  keywordBoost?: boolean;
+  prefer?: { field: string; direction: 'asc' | 'desc' }[];
+  price?: {
+    field: string;
+    multiplyBy?: string[];               // numeric variable keys
+    factor?: number;
+    factorWhen?: { variable: string; factor: number }; // applied if boolean var is true
+    unitNote?: string;
+  };
+  assumption?: string;
+};
+
+export type PilotFlow = {
+  key: string;
+  label: string;
+  description: string;
+  samplePrompts: string[];
+  variables: FlowVariable[];
+  slots: OfferSlot[];
+  budgetVariable?: string;
+  /** policy offerings (by their `category` value) attached to resolved offers */
+  policyCategories?: string[];
+  handoff: { label: string; note: string };
 };
 
 export type ContractChannel = 'draft' | 'published';
@@ -80,10 +183,13 @@ export type ImportSource = {
   disclaimer: string;
   offeringTypes: OfferingTypeSchema[];
   offerings: Offering[];
+  theme?: { accent: string };
+  flows?: PilotFlow[];
 };
 
 export type ImportResult = {
-  kind: 'curated' | 'starter';
+  kind: 'imported' | 'curated_fallback' | 'starter';
+  provider: ProvenanceProvider | 'none';
   sourceLabel: string;
   suggestedSlug: string;
   name?: string;
@@ -93,6 +199,26 @@ export type ImportResult = {
   disclaimer: string;
   offeringTypes: OfferingTypeSchema[];
   offerings: Offering[];
+  theme?: { accent: string };
+  flows?: PilotFlow[];
+  /** provenance for merchant-level fields */
+  merchantProvenance?: ProvenanceMap;
+  /** vertical template the extraction selected */
+  template?: string;
+};
+
+/* ── import API wire types (client ↔ /api/opencommerce/import) ── */
+
+export type MappedPage = { url: string; title?: string };
+
+export type CrawlJobStatus = {
+  jobId: string;
+  status: 'running' | 'complete' | 'failed';
+  error?: string;
+  total: number;
+  completed: number;
+  /** page summaries only — scraped markdown never leaves the server */
+  pages: { url: string; title?: string; contentHash: string; chars: number; ok: boolean; error?: string }[];
 };
 
 /* ── small shared helpers (pure, deterministic) ── */

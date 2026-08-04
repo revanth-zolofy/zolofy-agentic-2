@@ -1,9 +1,9 @@
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'OpenCommerce — the session-of-record and trace ledger for agentic commerce | Zolofy',
+  title: 'OpenCommerce — offer-resolution infrastructure for agentic commerce | Zolofy',
   description:
-    'Track intent, cart state, mandates, approval, payment readiness, execution, failures, recovery, and traces across MCP agents and commerce backends. No agent-triggered payment or execution without an OpenCommerce Session, active mandate, and traceable user-approved boundary.',
+    'A merchant-controlled runtime for AI agents: compile your commerce into a Commerce Contract, resolve buyer intent into exact offers under your pricing and rules, and hand approved E-SKUs to your existing checkout with a preserved Commerce Trace.',
   alternates: {
     canonical: 'https://zolofy.co/opencommerce',
   },
