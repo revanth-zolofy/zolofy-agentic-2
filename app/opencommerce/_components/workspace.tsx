@@ -16,15 +16,14 @@ import type {
 } from '../_lib/types';
 import { fieldByKey, fmtMoney, hexId } from '../_lib/types';
 import { loadDraft, loadPublished, publish, saveDraft } from '../_lib/store';
+import { CoreApiError, publishCoreContract } from '../_lib/core-api-client';
 import {
-  CoreLocalRepositoryError,
+  CoreReviewStoreError,
   browserStorage,
   confirmCoreProjectionReview,
   getCoreProjectionReview,
-  publishLegacyContractToCore,
   type CoreProjectionReviewRecord,
-} from '../_lib/core-local-repositories';
-import { CoreAdapterError } from '../_lib/core-adapter';
+} from '../_lib/core-review-store';
 
 /** Fields still unreviewed across the draft (provenance-first, with
  *  needsConfirmation as back-compat fallback). */
@@ -273,6 +272,7 @@ export default function MerchantWorkspace({ slug }: { slug: string }) {
   const [coreFlowKey, setCoreFlowKey] = useState('');
   const [coreReview, setCoreReview] = useState<CoreProjectionReviewRecord | null>(null);
   const [coreStatus, setCoreStatus] = useState<string | null>(null);
+  const [adminPassword, setAdminPassword] = useState('');
   const [publishing, setPublishing] = useState(false);
 
   useEffect(() => {
@@ -370,16 +370,14 @@ export default function MerchantWorkspace({ slug }: { slug: string }) {
   }
 
   function explainCoreError(error: unknown): string {
-    if (error instanceof CoreAdapterError) {
-      return `Core adapter blocked publication: ${error.message}`;
-    }
-    if (error instanceof CoreLocalRepositoryError) {
-      const blockers = error.details?.blockers;
+    if (error instanceof CoreApiError) {
+      const blockers = (error.details as { blockers?: unknown } | undefined)?.blockers;
       const count = Array.isArray(blockers) ? blockers.length : 0;
       return count > 0
         ? `Core publication blocked: ${count} commercial value(s) still lack merchant authority.`
         : error.message;
     }
+    if (error instanceof CoreReviewStoreError) return error.message;
     return error instanceof Error ? error.message : 'Core publication failed closed.';
   }
 
@@ -420,10 +418,21 @@ export default function MerchantWorkspace({ slug }: { slug: string }) {
       setCoreStatus('Core publication blocked: confirm currency and the generated projection.');
       return;
     }
+    if (!adminPassword) {
+      setCoreStatus('Core publication blocked: enter the server administrator password.');
+      return;
+    }
     setPublishing(true);
     setCoreStatus(null);
     try {
-      await publishLegacyContractToCore(contract, coreFlowKey, coreReview);
+      await publishCoreContract(
+        slug,
+        contract,
+        coreFlowKey,
+        coreReview,
+        adminPassword,
+        { idempotencyKey: `publish:${crypto.randomUUID()}` },
+      );
       const pub = publish(slug);
       if (!pub) throw new Error('Legacy publication storage failed.');
       setPublished(pub);
@@ -514,6 +523,17 @@ export default function MerchantWorkspace({ slug }: { slug: string }) {
                 <option key={flow.key} value={flow.key}>{flow.label}</option>
               ))}
             </select>
+          </label>
+          <label className="block min-w-48">
+            <span className="mb-1 block text-[11px] font-medium text-zinc-500">Admin password</span>
+            <input
+              className={INPUT}
+              type="password"
+              autoComplete="current-password"
+              value={adminPassword}
+              onChange={(event) => setAdminPassword(event.target.value)}
+              placeholder="Required to publish"
+            />
           </label>
           <div className="flex flex-wrap gap-1.5 text-[11px] text-zinc-600">
             <span className="rounded bg-zinc-100 px-2 py-1">currency: {m.currency}</span>

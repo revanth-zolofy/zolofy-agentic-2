@@ -18,7 +18,7 @@ import {
   missingRequired, parseIntent, resolveOffer,
   type ResolvedOffer, type VarMap,
 } from '../_lib/resolver';
-import { createPublishedCoreDraftQuote } from '../_lib/core-local-repositories';
+import { createCoreQuote } from '../_lib/core-api-client';
 
 type Stage = 'intent' | 'vars' | 'offer' | 'booked';
 type Ev = { t: string; name: string; detail: string };
@@ -117,7 +117,7 @@ export default function PilotRuntime({
     setStage('vars');
   }
 
-  async function createCoreQuote(nextVars: VarMap, eventName: string, detail: string) {
+  async function createReviewQuote(nextVars: VarMap, eventName: string, detail: string) {
     if (!flow || coreLoading) return;
     setCoreLoading(true);
     setFormError(null);
@@ -125,7 +125,11 @@ export default function PilotRuntime({
       const rawInputs = Object.fromEntries(
         Object.entries(nextVars).filter(([, value]) => value !== undefined && value !== ''),
       );
-      const result = await createPublishedCoreDraftQuote(contract, flow.key, rawInputs);
+      const result = await createCoreQuote(
+        contract.merchantSlug,
+        rawInputs,
+        { idempotencyKey: `create:${crypto.randomUUID()}` },
+      );
       for (const event of result.events) {
         push(event.type.toUpperCase(), event.event_id);
       }
@@ -167,7 +171,7 @@ export default function PilotRuntime({
         .join(' · ')
     );
     if (channel === 'published') {
-      await createCoreQuote(vars, 'CORE_QUOTE_CREATED', 'awaiting merchant review');
+      await createReviewQuote(vars, 'CORE_QUOTE_CREATED', 'awaiting merchant review');
       return;
     }
     const o = resolveOffer(contract, flow, vars, intentText, overrides);
@@ -403,7 +407,7 @@ export default function PilotRuntime({
               <button
                 type="button"
                 disabled={coreLoading}
-                onClick={() => createCoreQuote(vars, 'CORE_QUOTE_REVISED', 'updated details')}
+                onClick={() => createReviewQuote(vars, 'CORE_QUOTE_REVISED', 'updated details')}
                 className="mt-4 h-10 rounded-md border border-zinc-200 bg-white px-5 text-[13px] font-medium text-zinc-700 hover:border-zinc-300 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {coreLoading ? 'Creating review quote…' : 'Create revised review quote'}
