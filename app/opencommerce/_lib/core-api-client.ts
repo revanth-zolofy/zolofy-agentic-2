@@ -104,6 +104,33 @@ export async function createCoreQuote(
 
 export const createCoreDraftQuote = createCoreQuote;
 
+export type ApproveCoreQuoteResult = {
+  readonly quote: Quote;
+  readonly event: CommerceEvent;
+  readonly replayed: boolean;
+};
+
+/**
+ * Merchant approval of a Quote awaiting review.
+ *
+ * Administrator-gated, and deliberately narrow: it moves the Quote from
+ * needs_merchant_review to issued and does nothing else. It issues no Mandate,
+ * accepts nothing for a buyer, and touches no buyer authorization grant.
+ */
+export async function approveCoreQuote(
+  merchantId: string,
+  quoteId: string,
+  adminPassword: string,
+  options: CoreApiRequestOptions,
+): Promise<ApproveCoreQuoteResult> {
+  const fetcher = options.fetch ?? fetch;
+  return responseJson(await fetcher(endpoint(merchantId, `/quotes/${encodeURIComponent(quoteId)}/approve`), {
+    method: 'POST',
+    headers: mutationHeaders(options.idempotencyKey, adminPassword),
+    body: JSON.stringify({}),
+  }));
+}
+
 export async function getCoreQuote(
   merchantId: string,
   quoteId: string,

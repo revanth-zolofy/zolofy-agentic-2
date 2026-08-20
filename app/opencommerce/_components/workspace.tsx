@@ -17,6 +17,7 @@ import type {
 import { fieldByKey, fmtMoney, hexId } from '../_lib/types';
 import { loadDraft, loadPublished, publish, saveDraft } from '../_lib/store';
 import { CoreApiError, publishCoreContract } from '../_lib/core-api-client';
+import TestResolutionPanel from './test-resolution-panel';
 import {
   CoreReviewStoreError,
   browserStorage,
@@ -578,6 +579,14 @@ export default function MerchantWorkspace({ slug }: { slug: string }) {
           </p>
         )}
       </div>
+
+      {/* Test resolution and merchant approval: define -> publish -> test -> approve */}
+      <TestResolutionPanel
+        merchantSlug={slug}
+        flow={selectedCoreFlow}
+        adminPassword={adminPassword}
+        published={published !== null}
+      />
 
       <div className="grid gap-5 lg:grid-cols-[200px_1fr]">
         {/* offering-type rail — generated from the merchant schema */}
