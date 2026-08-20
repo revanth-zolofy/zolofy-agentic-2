@@ -17,6 +17,10 @@ import { POST as approveQuoteRoute } from '../../api/opencommerce/core/merchants
 import { POST as authorizeRoute } from '../../api/opencommerce/core/merchants/[merchantId]/sessions/[sessionId]/authorize/route';
 import { POST as issueMandateRoute } from '../../api/opencommerce/core/merchants/[merchantId]/sessions/[sessionId]/mandates/route';
 import { POST as validateMandateRoute } from '../../api/opencommerce/core/merchants/[merchantId]/sessions/[sessionId]/mandates/[mandateId]/validate/route';
+import { GET as getMandateRoute } from '../../api/opencommerce/core/merchants/[merchantId]/sessions/[sessionId]/mandates/[mandateId]/route';
+import { POST as revokeMandateRoute } from '../../api/opencommerce/core/merchants/[merchantId]/sessions/[sessionId]/mandates/[mandateId]/revoke/route';
+import { POST as executeRoute } from '../../api/opencommerce/core/merchants/[merchantId]/sessions/[sessionId]/mandates/[mandateId]/executions/route';
+import { resetMockExecutionAdapter } from './execution-adapters/mock-adapter';
 import type { CommerceContract, FieldProvenance } from '../_lib/types';
 import { createOpenCommerceDatabase } from './database';
 import { applyOpenCommerceMigrations } from './migrations';
@@ -28,6 +32,8 @@ if (!adminPassword) throw new Error('OC_CORE_ADMIN_PASSWORD is required');
 const sql = createOpenCommerceDatabase(databaseUrl, { max: 8 });
 
 const MERCHANT = 'auth-hotel';
+/** Mock adapter declines 66_601 minor units by server-side sentinel. */
+const MOCK_DECLINE_MAJOR = 666.01;
 
 const provenance = (reviewStatus: FieldProvenance['reviewStatus']): FieldProvenance => ({
   sourceUrl: 'https://example.test/rates',
@@ -239,6 +245,36 @@ async function lapseGrant(sessionId: string): Promise<void> {
   });
 }
 
+/**
+ * Age a Mandate past its expiry.
+ *
+ * The whole Mandate is moved into the past, not only its expiry: a CHECK
+ * requires expires_at > issued_at, and Core requires created_at to equal
+ * body.issued_at, so shifting one field alone produces an impossible row
+ * rather than an expired one. Column and body are kept in agreement because
+ * further CHECKs compare them.
+ */
+async function expireMandate(mandateId: string): Promise<void> {
+  const issued = new Date(Date.now() - 7_200_000).toISOString();
+  const lapsed = new Date(Date.now() - 3_600_000).toISOString();
+  await sql.begin(async (tx) => {
+    await tx`ALTER TABLE opencommerce_mandates DISABLE TRIGGER opencommerce_mandates_guard_update`;
+    await tx`
+      UPDATE opencommerce_mandates
+      SET issued_at = ${issued},
+          expires_at = ${lapsed},
+          created_at = ${issued},
+          updated_at = ${issued},
+          body = jsonb_set(
+            jsonb_set(body, '{issued_at}', to_jsonb(${issued}::text)),
+            '{expires_at}', to_jsonb(${lapsed}::text)
+          )
+      WHERE merchant_id = ${MERCHANT} AND mandate_id = ${mandateId}
+    `;
+    await tx`ALTER TABLE opencommerce_mandates ENABLE TRIGGER opencommerce_mandates_guard_update`;
+  });
+}
+
 async function errorCode(response: Response): Promise<string> {
   return (await response.json() as { error: { code: string } }).error.code;
 }
@@ -282,6 +318,7 @@ before(async () => {
 });
 
 beforeEach(async () => {
+  resetMockExecutionAdapter();
   await sql`TRUNCATE opencommerce_operations, opencommerce_events, opencommerce_executions, opencommerce_mandates, opencommerce_sessions, opencommerce_quotes, opencommerce_contracts, opencommerce_merchants RESTART IDENTITY CASCADE`;
 });
 
@@ -773,6 +810,206 @@ describe('buyer authorization redemption', () => {
     const session = await createSession();
     const response = await authorize('session:does-not-exist', session.authorization_grant ?? null, 'quote:whatever');
     assert.equal(response.status, 404);
+  });
+});
+
+/**
+ * The buyer-authorized Mandate through its lifecycle.
+ *
+ * Existing execution coverage drives the administrator-issued Mandate path.
+ * These cases prove the same guarantees hold for a Mandate that exists because
+ * a buyer authorized it, which is the path Checkpoint 1 actually ships.
+ */
+describe('lifecycle of a buyer-authorized Mandate', () => {
+  async function authorizedMandate(key = 'session:lifecycle') {
+    const { session, quoteId, grant } = await authorizableSession(key);
+    const response = await authorize(session.session.session_id, grant, quoteId, `authorize:${key}`);
+    assert.equal(response.status, 200);
+    const body = await response.json() as {
+      quote: { total: { amount_minor: number; currency: string }; contract_version: number; contract_hash: string };
+      mandate: { body: { mandate_id: string; quote_id: string; contract_version: number; contract_hash: string; total: { amount_minor: number; currency: string } } };
+    };
+    return { sessionId: session.session.session_id, quoteId, mandate: body.mandate, quote: body.quote };
+  }
+
+  function executeRequest(sessionId: string, mandateId: string, operationKey: string, authorization = `Bearer ${adminPassword}`) {
+    return executeRoute(
+      new Request('http://test/executions', {
+        method: 'POST',
+        headers: { authorization, 'content-type': 'application/json', 'idempotency-key': operationKey },
+        body: JSON.stringify({}),
+      }),
+      { params: Promise.resolve({ merchantId: MERCHANT, sessionId, mandateId }) },
+    );
+  }
+
+  it('binds the Mandate to the exact accepted Quote, contract version and total', async () => {
+    const { mandate, quote, quoteId } = await authorizedMandate('session:binding');
+
+    assert.equal(mandate.body.quote_id, quoteId);
+    assert.equal(mandate.body.contract_version, quote.contract_version);
+    assert.equal(mandate.body.contract_hash, quote.contract_hash);
+    assert.deepEqual(mandate.body.total, quote.total);
+
+    // And the durable rows agree with each other, not merely with the response.
+    const rows = await sql<{ q_minor: string; q_currency: string; m_minor: string; m_currency: string; version: number }[]>`
+      SELECT q.total_amount_minor AS q_minor, q.currency AS q_currency,
+             m.total_amount_minor AS m_minor, m.currency AS m_currency,
+             m.contract_version AS version
+      FROM opencommerce_mandates m
+      JOIN opencommerce_quotes q
+        ON q.merchant_id = m.merchant_id AND q.quote_id = m.quote_id
+      WHERE m.merchant_id = ${MERCHANT} AND m.mandate_id = ${mandate.body.mandate_id}
+    `;
+    assert.equal(Number(rows[0]?.q_minor), Number(rows[0]?.m_minor), 'amount must not drift from Quote to Mandate');
+    assert.equal(rows[0]?.q_currency, rows[0]?.m_currency, 'currency must not drift from Quote to Mandate');
+    assert.equal(rows[0]?.version, quote.contract_version);
+  });
+
+  it('executes once, consumes the Mandate, and records the whole trail', async () => {
+    const { sessionId, mandate } = await authorizedMandate('session:execute');
+
+    const response = await executeRequest(sessionId, mandate.body.mandate_id, 'execute:lifecycle:1');
+    assert.equal(response.status, 200);
+    const body = await response.json() as {
+      execution: { state: string; provider_reference?: string };
+      mandate?: { status: string };
+    };
+    assert.equal(body.execution.state, 'succeeded');
+    assert.equal(body.mandate?.status, 'consumed', 'a succeeded execution consumes its Mandate');
+
+    const trace = await getSessionTraceRoute(
+      new Request('http://test/trace'),
+      { params: Promise.resolve({ merchantId: MERCHANT, sessionId }) },
+    );
+    const events = (await trace.json() as { events: readonly { type: string }[] }).events;
+    assert.deepEqual(events.map((event) => event.type), [
+      'intent_received',
+      'inputs_updated',
+      'resolution_started',
+      'quote_created',
+      'merchant_review_requested',
+      'quote_approved',
+      'quote_accepted',
+      'mandate_issued',
+      'execution_requested',
+      'mandate_consumed',
+      'execution_succeeded',
+    ]);
+  });
+
+  it('refuses to execute a consumed Mandate a second time', async () => {
+    const { sessionId, mandate } = await authorizedMandate('session:twice');
+    assert.equal((await executeRequest(sessionId, mandate.body.mandate_id, 'execute:twice:1')).status, 200);
+
+    const again = await executeRequest(sessionId, mandate.body.mandate_id, 'execute:twice:2');
+    assert.equal(again.status, 409);
+    assert.equal(await errorCode(again), 'MANDATE_NOT_ACTIVE');
+
+    const attempts = await sql<{ count: number }[]>`
+      SELECT count(*)::integer AS count FROM opencommerce_executions WHERE merchant_id = ${MERCHANT}
+    `;
+    assert.equal(attempts[0]?.count, 1, 'a consumed Mandate must never reserve a second attempt');
+  });
+
+  it('reports a consumed Mandate as consumed, never as active', async () => {
+    const { sessionId, mandate } = await authorizedMandate('session:consumed-state');
+    await executeRequest(sessionId, mandate.body.mandate_id, 'execute:consumed:1');
+
+    const read = await getMandateRoute(
+      new Request('http://test/mandate'),
+      { params: Promise.resolve({ merchantId: MERCHANT, sessionId, mandateId: mandate.body.mandate_id }) },
+    );
+    assert.equal((await read.json() as { status: string }).status, 'consumed');
+
+    const validated = await validateMandateRoute(
+      new Request('http://test/validate', { method: 'POST' }),
+      { params: Promise.resolve({ merchantId: MERCHANT, sessionId, mandateId: mandate.body.mandate_id }) },
+    );
+    const result = await validated.json() as { valid: boolean; reason?: string };
+    assert.equal(result.valid, false, 'a consumed Mandate must not validate as usable');
+  });
+
+  it('does not consume the Mandate when execution definitely fails', async () => {
+    // The mock adapter declines this exact total by server-side sentinel, so a
+    // failure cannot be requested by a caller.
+    await publish(33, MOCK_DECLINE_MAJOR);
+    const session = await createSession('session:decline', 1);
+    const quoteId = session.session.quote_id;
+    assert.ok(quoteId !== undefined);
+    await approveQuote(quoteId);
+    const authorized = await authorize(session.session.session_id, session.authorization_grant ?? null, quoteId, 'authorize:decline');
+    assert.equal(authorized.status, 200);
+    const mandateId = ((await authorized.json()) as { mandate: { body: { mandate_id: string } } }).mandate.body.mandate_id;
+
+    const response = await executeRequest(session.session.session_id, mandateId, 'execute:decline:1');
+    assert.equal(response.status, 200);
+    const body = await response.json() as { execution: { state: string; failure_code?: string }; mandate?: unknown };
+    assert.equal(body.execution.state, 'failed', 'a declined dispatch must never be reported as succeeded');
+    assert.equal(body.mandate, undefined, 'a failed execution must not consume the Mandate');
+
+    const stored = await sql<{ status: string }[]>`
+      SELECT status FROM opencommerce_mandates WHERE merchant_id = ${MERCHANT} AND mandate_id = ${mandateId}
+    `;
+    assert.equal(stored[0]?.status, 'active', 'the Mandate stays active and retryable after a definite failure');
+  });
+
+  it('fails validation and execution once the Mandate has expired', async () => {
+    const { sessionId, mandate } = await authorizedMandate('session:expired-mandate');
+    await expireMandate(mandate.body.mandate_id);
+
+    const validated = await validateMandateRoute(
+      new Request('http://test/validate', { method: 'POST' }),
+      { params: Promise.resolve({ merchantId: MERCHANT, sessionId, mandateId: mandate.body.mandate_id }) },
+    );
+    assert.equal((await validated.json() as { valid: boolean }).valid, false);
+
+    const executed = await executeRequest(sessionId, mandate.body.mandate_id, 'execute:expired:1');
+    assert.equal(executed.status, 409);
+
+    const attempts = await sql<{ count: number }[]>`
+      SELECT count(*)::integer AS count FROM opencommerce_executions WHERE merchant_id = ${MERCHANT}
+    `;
+    assert.equal(attempts[0]?.count, 0, 'an expired Mandate must never reserve an attempt');
+  });
+
+  it('fails execution once the Mandate has been revoked', async () => {
+    const { sessionId, mandate } = await authorizedMandate('session:revoked-mandate');
+
+    const revoked = await revokeMandateRoute(
+      new Request('http://test/revoke', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${adminPassword}`, 'content-type': 'application/json', 'idempotency-key': 'revoke:lifecycle:1' },
+        body: JSON.stringify({}),
+      }),
+      { params: Promise.resolve({ merchantId: MERCHANT, sessionId, mandateId: mandate.body.mandate_id }) },
+    );
+    assert.equal(revoked.status, 200);
+    assert.equal((await revoked.json() as { mandate: { status: string } }).mandate.status, 'revoked');
+
+    const executed = await executeRequest(sessionId, mandate.body.mandate_id, 'execute:revoked:1');
+    assert.equal(executed.status, 409);
+    assert.equal(await errorCode(executed), 'MANDATE_NOT_ACTIVE');
+
+    const trace = await getSessionTraceRoute(
+      new Request('http://test/trace'),
+      { params: Promise.resolve({ merchantId: MERCHANT, sessionId }) },
+    );
+    const types = (await trace.json() as { events: readonly { type: string }[] }).events.map((e) => e.type);
+    assert.ok(types.includes('mandate_revoked'), 'revocation is a state change and must appear in the trace');
+    assert.ok(!types.includes('execution_requested'), 'a revoked Mandate must never reserve an attempt');
+  });
+
+  it('requires administrator authorization to execute, and a buyer grant is not a substitute', async () => {
+    const { session, quoteId, grant } = await authorizableSession('session:exec-auth');
+    const authorized = await authorize(session.session.session_id, grant, quoteId, 'authorize:exec-auth');
+    const mandateId = ((await authorized.json()) as { mandate: { body: { mandate_id: string } } }).mandate.body.mandate_id;
+
+    const anonymous = await executeRequest(session.session.session_id, mandateId, 'execute:anon', '');
+    assert.equal(anonymous.status, 401);
+
+    const asBuyer = await executeRequest(session.session.session_id, mandateId, 'execute:buyer', `Grant ${grant}`);
+    assert.equal(asBuyer.status, 401, 'a buyer grant must never authorize execution');
   });
 });
 

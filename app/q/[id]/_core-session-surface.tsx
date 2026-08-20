@@ -24,17 +24,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   CommerceEvent,
   CommerceSession,
+  ExecutionAttempt,
   MandateRecord,
   Quote,
 } from '../../../packages/opencommerce-core/src/index';
 import {
   CoreApiError,
   authorizeCoreSession,
+  getCoreExecution,
   getCoreMandate,
   getCoreQuote,
   getCoreSessionTrace,
 } from '../../opencommerce/_lib/core-api-client';
-import CommerceTraceTimeline from '../../opencommerce/_components/commerce-trace-timeline';
+import CommerceTraceTimeline, { effectiveMandateStatus } from '../../opencommerce/_components/commerce-trace-timeline';
 
 const ACCENT = '#18181b';
 
@@ -47,6 +49,7 @@ type LoadState =
       readonly events: readonly CommerceEvent[];
       readonly quote: Quote | null;
       readonly mandate: MandateRecord | null;
+      readonly execution: ExecutionAttempt | null;
     };
 
 type ActionState =
@@ -166,7 +169,18 @@ export default function CoreSessionSurface({ sessionId }: { readonly sessionId: 
     const mandate = issued?.mandate_id === undefined
       ? null
       : await getCoreMandate(merchant, sessionId, issued.mandate_id);
-    setLoad({ kind: 'ready', session: trace.session, events: trace.events, quote, mandate });
+
+    // The most recent attempt is the one that matters; earlier attempts remain
+    // visible in the trace as the separate facts they are.
+    const requested = [...trace.events].reverse().find((event) => event.type === 'execution_requested');
+    const attemptId = typeof requested?.payload.execution_attempt_id === 'string'
+      ? requested.payload.execution_attempt_id
+      : null;
+    const execution = attemptId === null || mandate === null
+      ? null
+      : await getCoreExecution(merchant, sessionId, mandate.body.mandate_id, attemptId).catch(() => null);
+
+    setLoad({ kind: 'ready', session: trace.session, events: trace.events, quote, mandate, execution });
   }, [sessionId]);
 
   useEffect(() => {
@@ -279,11 +293,17 @@ export default function CoreSessionSurface({ sessionId }: { readonly sessionId: 
     );
   }
 
-  const { session, events, quote, mandate } = load;
+  const { session, events, quote, mandate, execution } = load;
   const merchant = merchantId ?? session.merchant_id;
   const quoteExpiresAt = quote === null ? null : Date.parse(quote.expires_at);
   const lapsed = quoteExpiresAt !== null && now >= quoteExpiresAt;
   const authorized = quote !== null && quote.status === 'accepted';
+  // Expiry is derived, so a Mandate past its TTL is still stored as `active`
+  // until something lazily expires it. It must never be presented as usable.
+  const mandateStatus = mandate === null ? null : effectiveMandateStatus(mandate, now);
+  const mandateUsable = mandateStatus === 'active';
+  const mandateSpent = mandateStatus === 'consumed';
+  const mandateDead = mandateStatus === 'expired' || mandateStatus === 'revoked' || mandateStatus === 'lapsed';
   const awaitingReview = quote !== null && quote.status === 'needs_merchant_review';
   const offered = quote !== null && quote.status === 'issued';
   const rejected = quote !== null && quote.status === 'rejected';
@@ -292,7 +312,7 @@ export default function CoreSessionSurface({ sessionId }: { readonly sessionId: 
     <Shell merchantId={merchant}>
       <div className="flex items-baseline justify-between gap-3">
         <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-zinc-950">
-          {authorized ? 'Offer authorized' : 'Your offer'}
+          {mandateSpent ? 'Offer completed' : authorized ? 'Offer authorized' : 'Your offer'}
         </h1>
         {offered && !lapsed && quoteExpiresAt !== null && (
           <span className="shrink-0 font-zolofy-mono text-[13px] tabular-nums text-zinc-400">
@@ -342,12 +362,32 @@ export default function CoreSessionSurface({ sessionId }: { readonly sessionId: 
         />
       )}
 
-      {/* ── state 4: authorized ── */}
-      {authorized && (
+      {/* ── state 4: authorized, reported against the mandate's real state ──
+       *  Authorization is never reported as execution: an active mandate means
+       *  authority exists, not that anything has been carried out. */}
+      {authorized && mandateUsable && (
         <Notice
           tone="good"
           title="Buyer authorization recorded"
-          body="These exact terms were authorized and a mandate was issued. The merchant can now act on this offer."
+          body="These exact terms were authorized and a mandate was issued. The mandate is active, which means the merchant may act on it — it does not mean anything has been carried out yet."
+        />
+      )}
+
+      {authorized && mandateSpent && (
+        <Notice
+          tone="good"
+          title="Mandate used"
+          body="This authorization was carried out and the mandate has been consumed. It cannot be used again."
+        />
+      )}
+
+      {authorized && mandateDead && (
+        <Notice
+          tone="warn"
+          title={mandateStatus === 'revoked' ? 'Mandate revoked' : 'Mandate expired'}
+          body={mandateStatus === 'revoked'
+            ? 'This authorization was withdrawn and is no longer usable. A new resolution and authorization are required.'
+            : 'This authorization passed its expiry before it was used and is no longer usable. A new resolution and authorization are required.'}
         />
       )}
 
@@ -399,15 +439,38 @@ export default function CoreSessionSurface({ sessionId }: { readonly sessionId: 
           <Card title="What this offer is bound to">
             <dl className="divide-y divide-zinc-100">
               <Row label="Merchant" value={merchant} literal />
-              <Row label="Offer status" value={quote.status.replace(/_/g, ' ')} />
-              <Row label="Valid until" value={formatInstant(quote.expires_at)} />
+              <Row label="Session" value={session.session_id} mono />
               <Row label="Contract" value={quote.contract_id} mono />
               <Row label="Contract version" value={String(quote.contract_version)} mono />
+              <Row label="Quote" value={quote.quote_id} mono />
+              <Row label="Amount" value={money(quote.total.amount_minor, quote.total.currency)} literal />
+              <Row label="Quote status" value={quote.status.replace(/_/g, ' ')} />
+              <Row
+                label="Buyer authorization"
+                value={authorized ? 'Authorized' : 'Not authorized'}
+              />
+              <Row label="Valid until" value={formatInstant(quote.expires_at)} />
               {mandate !== null && (
                 <>
                   <Row label="Mandate" value={mandate.body.mandate_id} mono />
-                  <Row label="Mandate status" value={mandate.status} />
+                  <Row label="Mandate status" value={mandateStatus ?? mandate.status} />
                   <Row label="Mandate expires" value={formatInstant(mandate.body.expires_at)} />
+                </>
+              )}
+              <Row
+                label="Execution"
+                value={execution === null ? 'Not attempted' : execution.state.replace(/_/g, ' ')}
+              />
+              {execution !== null && (
+                <>
+                  <Row label="Execution attempt" value={execution.execution_attempt_id} mono />
+                  <Row label="Adapter" value={execution.adapter_id} literal />
+                  {execution.provider_reference !== undefined && (
+                    <Row label="Provider reference" value={execution.provider_reference} mono />
+                  )}
+                  {execution.failure_code !== undefined && (
+                    <Row label="Failure" value={execution.failure_code} literal />
+                  )}
                 </>
               )}
             </dl>
@@ -416,7 +479,7 @@ export default function CoreSessionSurface({ sessionId }: { readonly sessionId: 
       )}
 
       {/* ── state 2 & 3: the authorize action ── */}
-      {offered && !lapsed && hasGrant && (
+      {offered && !lapsed && hasGrant && mandate === null && (
         <div className="mt-5">
           <button
             type="button"
@@ -441,7 +504,7 @@ export default function CoreSessionSurface({ sessionId }: { readonly sessionId: 
         />
       )}
 
-      <CommerceTraceTimeline events={events} mandate={mandate} accent={ACCENT} />
+      <CommerceTraceTimeline events={events} mandate={mandate} now={now} />
 
       <p className="mt-4 text-[12px] leading-relaxed text-zinc-400">
         Buyer authorization records that these terms were authorized from this link. It is not a proof of identity.

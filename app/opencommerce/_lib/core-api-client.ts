@@ -3,6 +3,7 @@ import type {
   CommerceEvent,
   CommerceSession,
   CreateDraftQuoteResult,
+  ExecutionAttempt,
   MandateRecord,
   Quote,
   RawInputs,
@@ -192,6 +193,24 @@ export async function getCoreMandate(
   return responseJson(await fetcher(endpoint(
     merchantId,
     `/sessions/${encodeURIComponent(sessionId)}/mandates/${encodeURIComponent(mandateId)}`,
+  )));
+}
+
+/**
+ * One execution attempt. Public read: an attempt carries no secret, and the
+ * buyer is entitled to see whether their authorization was acted on.
+ */
+export async function getCoreExecution(
+  merchantId: string,
+  sessionId: string,
+  mandateId: string,
+  executionAttemptId: string,
+  fetcher: typeof fetch = fetch,
+): Promise<ExecutionAttempt> {
+  return responseJson(await fetcher(endpoint(
+    merchantId,
+    `/sessions/${encodeURIComponent(sessionId)}/mandates/${encodeURIComponent(mandateId)}`
+      + `/executions/${encodeURIComponent(executionAttemptId)}`,
   )));
 }
 
