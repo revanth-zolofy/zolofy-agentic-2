@@ -25,6 +25,7 @@ import { applyQuoteEdits } from '../quote/edit.ts';
 import { QuoteMutationError } from '../quote/errors.ts';
 import { createQuote } from '../quote/factory.ts';
 import {
+  acceptQuote as transitionToAccepted,
   canTransition,
   effectiveQuoteStatus,
   issueQuote as transitionToIssued,
@@ -321,6 +322,77 @@ export class OpenCommerceService {
     return event;
   }
 
+  /**
+   * The price-authority gate. Re-verifies, against live stored state, that the
+   * merchant's own deterministic logic still stands behind this Quote's exact
+   * numbers before anyone is bound to them.
+   *
+   * Every path that grants authority over a price runs this: merchant issuance
+   * and buyer acceptance alike. Nothing here recomputes a price — it only
+   * refuses to let a price stand when the authority underneath it has moved.
+   */
+  private async assertQuoteStillAuthoritative(merchantId: string, quote: Quote): Promise<void> {
+    const storedCurrent = await this.dependencies.contracts.getPublishedContract(merchantId);
+    if (storedCurrent === null) {
+      throw new ApplicationServiceError(
+        'CONTRACT_NOT_PUBLISHED',
+        'The merchant has no current published Commerce Contract',
+      );
+    }
+    const current = await this.verifiedContract(merchantId, storedCurrent);
+    if (current.status !== 'published') {
+      throw new ApplicationServiceError(
+        'CONTRACT_NOT_PUBLISHED',
+        'The current Commerce Contract is not published',
+      );
+    }
+
+    const authority = evaluatePublication(current);
+    if (!authority.publishable) {
+      throw new ApplicationServiceError(
+        'CONTRACT_NOT_AUTHORIZED',
+        'The current Commerce Contract contains commercially influential values without merchant authority',
+        { details: { blockers: authority.blockers } },
+      );
+    }
+
+    if (current.contract_hash !== quote.contract_hash) {
+      throw new ApplicationServiceError(
+        'CONTRACT_CHANGED',
+        'The Commerce Contract changed after this Quote was resolved; re-resolution is required',
+        {
+          details: {
+            quote_contract_hash: quote.contract_hash,
+            current_contract_hash: current.contract_hash,
+          },
+        },
+      );
+    }
+
+    if (quote.total.currency !== quote.currency) {
+      throw new ApplicationServiceError(
+        'QUOTE_TOTAL_INVALID',
+        'Quote total currency does not match the Quote currency',
+      );
+    }
+
+    let derived;
+    try {
+      derived = sumMoney(quote.currency, quote.line_items.map((line) => line.amount));
+    } catch {
+      throw new ApplicationServiceError(
+        'QUOTE_TOTAL_INVALID',
+        'Quote line items cannot be summed in the Quote currency',
+      );
+    }
+    if (derived.amount_minor !== quote.total.amount_minor) {
+      throw new ApplicationServiceError(
+        'QUOTE_TOTAL_INVALID',
+        'Quote total does not equal the sum of its line items',
+      );
+    }
+  }
+
   private async assertMandateReadyForConsumption(
     merchantId: string,
     sessionId: string,
@@ -337,9 +409,15 @@ export class OpenCommerceService {
       now,
       { enforceQuoteExpiry: false },
     );
+    // A Mandate is issued against an issued Quote, but the buyer may accept
+    // that Quote afterwards. Acceptance is forward progress, not invalidation,
+    // so both statuses keep the Mandate consumable. Comparing the effective
+    // status back to the persisted one still rejects a lapsed issued Quote,
+    // while an accepted Quote never expires — time cannot undo a decision.
+    const effective = effectiveQuoteStatus(quote, now);
     if (
-      quote.status !== 'issued' ||
-      effectiveQuoteStatus(quote, now) !== 'issued' ||
+      (quote.status !== 'issued' && quote.status !== 'accepted') ||
+      effective !== quote.status ||
       contract.status !== 'published' ||
       mandate.body.merchant_id !== merchantId ||
       mandate.body.session_id !== session.session_id ||
@@ -353,7 +431,7 @@ export class OpenCommerceService {
     ) {
       throw new ApplicationServiceError(
         'MANDATE_BINDING_MISMATCH',
-        'Mandate is not bound to the canonical active Session, issued Quote, Contract, and total',
+        'Mandate is not bound to the canonical active Session, issued or accepted Quote, Contract, and total',
       );
     }
     const digest = await digestMandateBody(mandate.body, authority.hasher);
@@ -700,65 +778,7 @@ export class OpenCommerceService {
       );
     }
 
-    const storedCurrent = await this.dependencies.contracts.getPublishedContract(request.merchantId);
-    if (storedCurrent === null) {
-      throw new ApplicationServiceError(
-        'CONTRACT_NOT_PUBLISHED',
-        'The merchant has no current published Commerce Contract',
-      );
-    }
-    const current = await this.verifiedContract(request.merchantId, storedCurrent);
-    if (current.status !== 'published') {
-      throw new ApplicationServiceError(
-        'CONTRACT_NOT_PUBLISHED',
-        'The current Commerce Contract is not published',
-      );
-    }
-
-    const authority = evaluatePublication(current);
-    if (!authority.publishable) {
-      throw new ApplicationServiceError(
-        'CONTRACT_NOT_AUTHORIZED',
-        'The current Commerce Contract contains commercially influential values without merchant authority',
-        { details: { blockers: authority.blockers } },
-      );
-    }
-
-    if (current.contract_hash !== quote.contract_hash) {
-      throw new ApplicationServiceError(
-        'CONTRACT_CHANGED',
-        'The Commerce Contract changed after this Quote was resolved; re-resolution is required',
-        {
-          details: {
-            quote_contract_hash: quote.contract_hash,
-            current_contract_hash: current.contract_hash,
-          },
-        },
-      );
-    }
-
-    if (quote.total.currency !== quote.currency) {
-      throw new ApplicationServiceError(
-        'QUOTE_TOTAL_INVALID',
-        'Quote total currency does not match the Quote currency',
-      );
-    }
-
-    let derived;
-    try {
-      derived = sumMoney(quote.currency, quote.line_items.map((line) => line.amount));
-    } catch {
-      throw new ApplicationServiceError(
-        'QUOTE_TOTAL_INVALID',
-        'Quote line items cannot be summed in the Quote currency',
-      );
-    }
-    if (derived.amount_minor !== quote.total.amount_minor) {
-      throw new ApplicationServiceError(
-        'QUOTE_TOTAL_INVALID',
-        'Quote total does not equal the sum of its line items',
-      );
-    }
+    await this.assertQuoteStillAuthoritative(request.merchantId, quote);
 
     const issued = transitionToIssued(quote);
     await this.dependencies.quotes.putQuote(request.merchantId, issued);
@@ -778,6 +798,80 @@ export class OpenCommerceService {
       request.sessionId,
     );
     return { quote: issued, event: appended.event, replayed: appended.replayed };
+  }
+
+  /**
+   * Buyer acceptance of a merchant-issued offer.
+   *
+   * This is the buyer's authority, and it is deliberately narrow. Acceptance
+   * never grants merchant authority it does not already have: a Quote still
+   * awaiting merchant review is refused outright with MERCHANT_APPROVAL_REQUIRED
+   * rather than being approved on the buyer's behalf. Only a Quote the merchant
+   * has already issued can be accepted.
+   *
+   * No price is computed, adjusted or re-derived here. The Quote's numbers are
+   * the merchant's; acceptance only records that the buyer agreed to them, and
+   * only while they still stand.
+   */
+  async acceptQuote(request: QuoteOperationRequest): Promise<QuoteOperationResult> {
+    const quote = await this.quoteForMerchant(request.merchantId, request.quoteId);
+    const prior = await this.priorOperationEvent(
+      request.merchantId,
+      request.quoteId,
+      request.operationKey,
+      'quote_accepted',
+    );
+    if (prior !== undefined) return { quote, event: prior, replayed: true };
+
+    if (quote.status === 'needs_merchant_review') {
+      throw new ApplicationServiceError(
+        'MERCHANT_APPROVAL_REQUIRED',
+        'This Quote requires merchant approval before it can be accepted',
+        { details: { quote_status: quote.status } },
+      );
+    }
+
+    // Expiry is derived, never stored, so it must be checked against the
+    // caller's instant rather than trusted from the persisted status.
+    const effective = effectiveQuoteStatus(quote, request.now);
+    if (effective === 'expired') {
+      throw new ApplicationServiceError(
+        'QUOTE_EXPIRED',
+        'This Quote has expired and can no longer be accepted; re-resolution is required',
+        { details: { expires_at: quote.expires_at } },
+      );
+    }
+
+    if (!canTransition(quote.status, 'accepted')) {
+      throw new ApplicationServiceError(
+        'INVALID_QUOTE_TRANSITION',
+        `Cannot move a quote from "${quote.status}" to "accepted"`,
+        { details: { from: quote.status, to: 'accepted' } },
+      );
+    }
+
+    await this.assertQuoteStillAuthoritative(request.merchantId, quote);
+
+    const accepted = transitionToAccepted(quote);
+    await this.dependencies.quotes.putQuote(request.merchantId, accepted);
+    const appended = await this.append(
+      request.merchantId,
+      request.operationKey,
+      0,
+      'quote_accepted',
+      'quote_accepted',
+      {
+        from_status: quote.status,
+        to_status: 'accepted',
+        contract_hash: quote.contract_hash,
+        total_amount_minor: quote.total.amount_minor,
+        currency: quote.currency,
+      },
+      request.now,
+      quote.quote_id,
+      request.sessionId,
+    );
+    return { quote: accepted, event: appended.event, replayed: appended.replayed };
   }
 
   async issueMandate(request: IssueMandateRequest): Promise<IssueMandateResult> {

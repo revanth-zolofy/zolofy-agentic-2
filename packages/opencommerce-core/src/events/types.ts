@@ -4,6 +4,11 @@
  * Events are facts about what happened. Ids and time are injected — core
  * neither generates identifiers nor reads a clock, so an event stream is
  * fully reproducible in tests and portable across runtimes.
+ *
+ * `quote_approved` and `quote_accepted` are two different authorities and are
+ * never interchangeable: the merchant approves (issues) an offer, and only
+ * afterwards may the buyer accept it. A trace that shows `quote_accepted`
+ * without a preceding `quote_approved` is a defect.
  */
 
 export type EventType =
@@ -15,6 +20,7 @@ export type EventType =
   | 'merchant_review_requested'
   | 'quote_edited'
   | 'quote_approved'
+  | 'quote_accepted'
   | 'quote_rejected'
   | 'mandate_issued'
   | 'mandate_consumed'
@@ -35,6 +41,7 @@ export const EVENT_TYPES: readonly EventType[] = Object.freeze([
   'merchant_review_requested',
   'quote_edited',
   'quote_approved',
+  'quote_accepted',
   'quote_rejected',
   'mandate_issued',
   'mandate_consumed',

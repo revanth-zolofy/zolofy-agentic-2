@@ -25,7 +25,8 @@ import type { ExecutionRepository } from '../../src/ports/execution-repository.t
 import type { MandateRepository, MandateSummary } from '../../src/ports/mandate-repository.ts';
 import type { QuoteRepository, QuoteSummary } from '../../src/ports/quote-repository.ts';
 import type { SessionRepository } from '../../src/ports/session-repository.ts';
-import { IMMUTABLE_STATUSES, type Quote } from '../../src/quote/types.ts';
+import { canTransition } from '../../src/quote/lifecycle.ts';
+import { type Quote } from '../../src/quote/types.ts';
 import { assertValidSession, type CommerceSession } from '../../src/session/index.ts';
 
 export class InMemoryEventRepository implements EventRepository {
@@ -97,8 +98,23 @@ export class InMemoryQuoteRepository implements QuoteRepository {
     }
     const quotes = this.byMerchant.get(merchantId) ?? new Map<string, Quote>();
     const stored = quotes.get(quote.quote_id);
-    if (stored !== undefined && IMMUTABLE_STATUSES.includes(stored.status)) {
-      throw new Error(`Stored quote ${quote.quote_id} is immutable (${stored.status})`);
+    if (stored !== undefined) {
+      // Mirrors the durable store exactly: accepted/rejected are terminal, and
+      // an issued Quote permits a status-only transition and nothing else, so
+      // its commercial content can never move after the merchant granted
+      // authority over it.
+      if (stored.status === 'accepted' || stored.status === 'rejected') {
+        throw new Error(`Stored quote ${quote.quote_id} is terminal (${stored.status})`);
+      }
+      if (stored.status === 'issued') {
+        const contentChanged =
+          JSON.stringify({ ...stored, status: null }) !== JSON.stringify({ ...quote, status: null });
+        if (!canTransition(stored.status, quote.status) || contentChanged) {
+          throw new Error(
+            `Stored quote ${quote.quote_id} is issued: only a status-only accepted/rejected transition is allowed`,
+          );
+        }
+      }
     }
     quotes.set(quote.quote_id, quote);
     this.byMerchant.set(merchantId, quotes);

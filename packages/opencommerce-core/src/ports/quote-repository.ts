@@ -26,8 +26,15 @@ export interface QuoteRepository {
   listQuotes(merchantId: MerchantId): Promise<readonly QuoteSummary[]>;
 
   /**
-   * Implementations MUST refuse to overwrite a quote whose stored status is
-   * immutable; the in-core guards cannot police a datastore on their own.
+   * Implementations MUST police stored status themselves; the in-core guards
+   * cannot police a datastore on their own. Specifically:
+   *
+   * - `accepted` and `rejected` are terminal and may never be overwritten.
+   * - An `issued` quote permits a status-only transition to `accepted` or
+   *   `rejected`. Its commercial content — line items, total, inputs and
+   *   contract binding — is frozen, so acceptance can record a decision but
+   *   can never move a price.
+   * - Editable statuses may still have their content revised.
    */
   putQuote(merchantId: MerchantId, quote: Quote): Promise<void>;
 }
