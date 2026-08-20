@@ -29,8 +29,9 @@ export default function CommerceLinkPage({
 
   if (!loaded) {
     return (
-      <main className="min-h-screen bg-[#FAFAFA]">
-        <p className="px-5 py-24 text-center text-[13px] text-zinc-400">Loading…</p>
+      <main className="flex min-h-dvh items-center justify-center bg-[#FAFAF9]">
+        <div className="h-8 w-8 animate-pulse rounded-full bg-zinc-200" aria-hidden />
+        <span className="sr-only">Loading</span>
       </main>
     );
   }
@@ -39,12 +40,12 @@ export default function CommerceLinkPage({
 
   /* published contract absent — never fall back to draft data */
   return (
-    <main className="min-h-screen bg-[#FAFAFA] text-zinc-950 antialiased">
-      <div className="mx-auto max-w-lg px-5 py-24 text-center">
-        <h1 className="text-[20px] font-semibold tracking-[-0.015em]">
+    <main className="flex min-h-dvh items-center justify-center bg-[#FAFAF9] px-5 text-zinc-950 antialiased">
+      <div className="mx-auto max-w-sm text-center">
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em]">
           {merchant ? `${merchant.name} isn’t open here yet` : 'This link isn’t available'}
         </h1>
-        <p className="mx-auto mt-2 max-w-sm text-[13.5px] leading-relaxed text-zinc-500">
+        <p className="mx-auto mt-2.5 text-[15px] leading-relaxed text-zinc-500">
           {merchant
             ? 'This business is still finalising what it offers. Please check back shortly.'
             : 'We could not find anything at this address.'}

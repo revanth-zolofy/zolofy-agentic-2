@@ -76,6 +76,57 @@ describe('event construction', () => {
     assert.equal(event({ quoteId: 'qte_1', type: 'quote_created' }).quote_id, 'qte_1');
   });
 
+  it('requires exact Mandate lifecycle correlation only on Mandate events', () => {
+    assert.throws(
+      () => event({ type: 'mandate_revoked', mandateId: 'mandate:1', sessionId: 'session:1' }),
+      ContractValidationError,
+    );
+    assert.throws(
+      () => event({ type: 'quote_created', quoteId: 'quote:1', mandateId: 'mandate:1' }),
+      ContractValidationError,
+    );
+    assert.equal(event({
+      type: 'mandate_revoked',
+      quoteId: 'quote:1',
+      sessionId: 'session:1',
+      mandateId: 'mandate:1',
+    }).mandate_id, 'mandate:1');
+  });
+
+  it('requires full Mandate correlation on every execution event', () => {
+    const executionTypes: readonly EventType[] = [
+      'execution_requested',
+      'execution_succeeded',
+      'execution_failed',
+      'execution_in_doubt',
+      'execution_recovered',
+    ];
+    for (const type of executionTypes) {
+      assert.ok(EVENT_TYPES.includes(type), type);
+      // Missing quote correlation fails closed.
+      assert.throws(
+        () => event({ type, mandateId: 'mandate:1', sessionId: 'session:1' }),
+        ContractValidationError,
+        type,
+      );
+      // Missing mandate correlation fails closed.
+      assert.throws(
+        () => event({ type, quoteId: 'quote:1', sessionId: 'session:1' }),
+        ContractValidationError,
+        type,
+      );
+      const built = event({
+        type,
+        quoteId: 'quote:1',
+        sessionId: 'session:1',
+        mandateId: 'mandate:1',
+      });
+      assert.equal(built.mandate_id, 'mandate:1');
+      assert.equal(built.session_id, 'session:1');
+      assert.equal(built.quote_id, 'quote:1');
+    }
+  });
+
   it('rejects a hostile payload', () => {
     assert.throws(
       () => event({ payload: JSON.parse('{"__proto__":{"admin":true}}') }),

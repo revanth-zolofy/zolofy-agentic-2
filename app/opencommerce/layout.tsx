@@ -1,14 +1,15 @@
 import type { Metadata } from 'next';
+import { zolofyFontVars } from './_lib/fonts';
 
 export const metadata: Metadata = {
-  title: 'OpenCommerce — offer-resolution infrastructure for agentic commerce | Zolofy',
+  title: 'Zolofy — turn buyer intent into merchant-authorized offers',
   description:
-    'A merchant-controlled runtime for AI agents: compile your commerce into a Commerce Contract, resolve buyer intent into exact offers under your pricing and rules, and hand approved E-SKUs to your existing checkout with a preserved Commerce Trace.',
+    'Your business quotes instead of listing a price. Zolofy connects AI agents to your real rules: import your pricing, review the facts, and let every request resolve to an exact, merchant-authorized offer.',
   alternates: {
     canonical: 'https://zolofy.co/opencommerce',
   },
 };
 
 export default function OpenCommerceLayout({ children }: { children: React.ReactNode }) {
-  return children;
+  return <div className={`zolofy-surface ${zolofyFontVars}`}>{children}</div>;
 }

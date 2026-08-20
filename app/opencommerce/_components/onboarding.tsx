@@ -19,7 +19,7 @@ import type {
 } from '../_lib/types';
 import { slugify } from '../_lib/types';
 import { curatedFallbackFor, starterImport } from '../_lib/importers';
-import { createMerchant, listMerchants, loadPublished, slugTaken } from '../_lib/store';
+import { createMerchant, slugTaken } from '../_lib/store';
 import ResolutionPreview from './resolution-preview';
 
 function cls(...items: Array<string | false | undefined>) {
@@ -27,18 +27,29 @@ function cls(...items: Array<string | false | undefined>) {
 }
 
 const INPUT =
-  'w-full h-9 rounded-md border border-zinc-200 bg-white px-2.5 text-[13px] text-zinc-900 outline-none focus:border-zinc-400';
+  'w-full h-9 rounded-md border border-zinc-200 bg-white px-2.5 text-[13.5px] text-zinc-900 outline-none focus:border-zinc-400 focus:ring-1 focus:ring-zinc-400';
 const BTN_PRIMARY =
-  'h-8 rounded-md bg-zinc-950 px-3 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:bg-zinc-100 disabled:text-zinc-400';
+  'h-9 rounded-md bg-emerald-700 px-3.5 text-[13px] font-medium text-white transition-colors hover:bg-emerald-800 disabled:bg-zinc-100 disabled:text-zinc-400';
 const BTN_SECONDARY =
-  'h-8 rounded-md border border-zinc-200 bg-white px-3 text-[12.5px] font-medium text-zinc-700 hover:border-zinc-300';
+  'h-9 rounded-md border border-zinc-200 bg-white px-3.5 text-[13px] font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-50';
 
 const STEPS = ['Merchant', 'Website', 'Pages', 'Import', 'Review', 'Workspace'] as const;
 
-const HOW_IT_WORKS = [
-  ['Compile', 'Turn existing commerce into a structured Commerce Contract.'],
-  ['Resolve', 'AI agents apply merchant rules and turn intent into exact offers.'],
-  ['Hand off', 'Send approved E-SKUs to existing checkout and preserve the Commerce Trace.'],
+const PRODUCT_FLOW = [
+  ['Import', 'Bring your website, pricing and business rules.'],
+  ['Review', 'Confirm what Zolofy is allowed to use.'],
+  ['Deploy', 'Put your Zolofy agent on your website.'],
+  ['Resolve', 'Customer requests become structured, merchant-controlled offers.'],
+  ['Hand off / Close', 'Send qualified opportunities to your team or continue into booking and checkout.'],
+] as const;
+
+const WEBSITE_AGENT_BENEFITS = [
+  'Respond instantly',
+  'Ask only the missing questions',
+  'Apply merchant rules consistently',
+  'Qualify high-intent buyers',
+  'Resolve eligible requests',
+  'Escalate exceptions to staff',
 ] as const;
 
 const MAX_PAGES = 10;
@@ -107,9 +118,6 @@ function ConfidenceChip({ level }: { level: ProvenanceConfidence }) {
 /* ── component ── */
 
 export default function MerchantOnboarding() {
-  const [merchants, setMerchants] = useState<MerchantConfig[]>([]);
-  const [liveSlugs, setLiveSlugs] = useState<Record<string, boolean>>({});
-  const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
 
@@ -141,17 +149,7 @@ export default function MerchantOnboarding() {
   const cancelled = useRef(false);
   const router = useRouter();
 
-  function refreshMerchants() {
-    const list = listMerchants();
-    setMerchants(list);
-    const live: Record<string, boolean> = {};
-    for (const m of list) live[m.slug] = loadPublished(m.slug) !== null;
-    setLiveSlugs(live);
-  }
-
   useEffect(() => {
-    refreshMerchants();
-    setMounted(true);
     try { setImportKey(window.sessionStorage.getItem(KEY_STORAGE) ?? ''); } catch { /* ignore */ }
     return () => { cancelled.current = true; };
   }, []);
@@ -203,6 +201,7 @@ export default function MerchantOnboarding() {
     setMapError(null);
     setOpen(true);
     setStep(1);
+    requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: 'smooth' }));
     if (importKey) void doMap();
   }
 
@@ -312,111 +311,211 @@ export default function MerchantOnboarding() {
   if (!open) {
     return (
       <div>
-        <section className="mx-auto max-w-6xl px-5 pb-14 pt-12 sm:pt-16">
-          <div className="grid items-start gap-10 lg:grid-cols-[1.05fr_1fr] lg:gap-14">
-            <div>
-              <h1 className="max-w-xl text-[30px] font-semibold leading-[1.12] tracking-[-0.025em] text-zinc-950 sm:text-[38px]">
-                Turn buyer intent into checkout-ready offers.
-              </h1>
-              <p className="mt-4 max-w-xl text-[15px] leading-relaxed text-zinc-600">
-                OpenCommerce gives AI agents a merchant-controlled runtime to understand products,
-                apply pricing and rules, resolve exact offers, and safely hand buyers to your
-                existing checkout.
-              </p>
+        {/* Hero */}
+        <section className="px-5 pb-20 pt-20 sm:px-8 sm:pb-28 sm:pt-28 lg:px-10 lg:pb-32 lg:pt-32">
+          <div className="mx-auto max-w-5xl text-center">
+            <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
+              AI commerce for businesses that quote
+            </p>
+            <h1 className="mx-auto mt-5 max-w-5xl text-[40px] font-semibold leading-[1.06] tracking-[-0.048em] text-zinc-950 sm:text-[58px] lg:text-[72px]">
+              Turn complex customer enquiries into merchant‑approved offers.
+            </h1>
+            <p className="mx-auto mt-6 max-w-2xl text-[17px] leading-[1.55] tracking-[-0.015em] text-zinc-600 sm:text-[19px]">
+              Zolofy understands what customers need, applies your approved pricing and rules,
+              and helps turn enquiries into sales.
+            </p>
 
-              <div className="mt-8 max-w-xl border-t border-zinc-200 pt-6">
-                <label htmlFor="oc-site" className="block text-[13px] font-medium text-zinc-900">
-                  Start with your website
-                </label>
-                <p className="mt-1 text-[12.5px] leading-relaxed text-zinc-500">
-                  We read your public pages once to compile a first-draft Commerce Contract. From
-                  there the contract — not the crawl — runs your commerce.
-                </p>
-                <form
-                  className="mt-3 flex flex-col gap-2 sm:flex-row"
-                  onSubmit={(e) => { e.preventDefault(); startAnalysis(); }}
+            <div className="mx-auto mt-10 max-w-3xl sm:mt-12">
+              <form
+                className="flex flex-col gap-2 sm:flex-row"
+                onSubmit={(e) => { e.preventDefault(); startAnalysis(); }}
+              >
+                <label htmlFor="oc-site" className="sr-only">Your business website</label>
+                <input
+                  id="oc-site"
+                  type="url"
+                  inputMode="url"
+                  autoComplete="url"
+                  required
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                  placeholder="https://yourbusiness.com"
+                  className="h-14 min-w-0 flex-1 rounded-xl border border-zinc-300 bg-white px-4 text-[16px] text-zinc-950 outline-none transition-colors placeholder:text-zinc-400 focus:border-zinc-950 focus:ring-1 focus:ring-zinc-950"
+                />
+                <button
+                  type="submit"
+                  className="h-14 shrink-0 rounded-xl bg-zinc-950 px-6 text-[15px] font-medium text-white transition-colors hover:bg-black"
                 >
-                  <input
-                    id="oc-site"
-                    type="text"
-                    value={url}
-                    onChange={(e) => setUrl(e.target.value)}
-                    placeholder="yourbusiness.com"
-                    className="h-11 w-full rounded-md border border-zinc-300 bg-white px-3.5 text-[14px] text-zinc-900 placeholder:text-zinc-400 outline-none focus:border-zinc-900"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!url.trim()}
-                    className="h-11 shrink-0 rounded-md bg-zinc-950 px-5 text-[14px] font-medium text-white hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400"
-                  >
-                    Build Commerce Contract
-                  </button>
-                </form>
-                <p className="mt-2.5 text-[12.5px] text-zinc-500">
-                  Nothing is published until you review and approve it.
-                </p>
-              </div>
-            </div>
-
-            <div className="lg:pt-1">
-              <ResolutionPreview />
+                  Build from my business
+                </button>
+              </form>
+              <p className="mt-3 text-[13px] text-zinc-500">
+                We read your public pages once. Nothing goes live until you review it.
+              </p>
             </div>
           </div>
         </section>
 
-        {/* how it works */}
-        <section className="border-t border-zinc-200">
-          <div className="mx-auto grid max-w-6xl gap-8 px-5 py-10 sm:grid-cols-3 sm:gap-10">
-            {HOW_IT_WORKS.map(([title, body], i) => (
-              <div key={title}>
-                <span className="text-[11.5px] font-medium tabular-nums text-zinc-400">
-                  {String(i + 1).padStart(2, '0')}
-                </span>
-                <h2 className="mt-1.5 text-[14px] font-semibold tracking-[-0.01em] text-zinc-950">{title}</h2>
-                <p className="mt-1 text-[13px] leading-relaxed text-zinc-600">{body}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* recent workspaces */}
-        {mounted && merchants.length > 0 && (
-          <section className="border-t border-zinc-200">
-            <div className="mx-auto max-w-6xl px-5 py-9">
-              <h2 className="text-[12px] font-medium uppercase tracking-wider text-zinc-400">
-                Recent workspaces
+        {/* Transformation */}
+        <section id="product" className="scroll-mt-20 border-y border-zinc-200 bg-[#f5f5f7] px-5 py-20 sm:px-8 sm:py-28 lg:px-10">
+          <div className="mx-auto max-w-7xl">
+            <div className="mb-10 max-w-3xl sm:mb-14">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-zinc-500">From intent to commerce</p>
+              <h2 className="mt-4 text-[34px] font-semibold leading-[1.12] tracking-[-0.04em] text-zinc-950 sm:text-[46px]">
+                Turn customer intent into something your business can act on.
               </h2>
-              <ul className="mt-3 divide-y divide-zinc-100 border-t border-zinc-100">
-                {merchants.map((m) => (
-                  <li key={m.slug}>
-                    <Link
-                      href={`/opencommerce/${m.slug}`}
-                      className="group flex items-center justify-between gap-4 py-3"
-                    >
-                      <span className="min-w-0">
-                        <span className="block truncate text-[13.5px] font-medium text-zinc-900 group-hover:text-zinc-950">
-                          {m.name}
-                        </span>
-                        {m.websiteUrl && (
-                          <span className="block truncate text-[12px] text-zinc-400">{m.websiteUrl}</span>
-                        )}
-                      </span>
-                      <span className="flex shrink-0 items-center gap-3">
-                        <span className={cls(
-                          'rounded px-1.5 py-0.5 text-[10.5px] font-medium',
-                          liveSlugs[m.slug] ? 'bg-emerald-50 text-emerald-700' : 'bg-zinc-100 text-zinc-500'
-                        )}>
-                          {liveSlugs[m.slug] ? 'Live' : 'Draft'}
-                        </span>
-                        <span className="text-[12.5px] text-zinc-400 group-hover:text-zinc-700">Open</span>
-                      </span>
-                    </Link>
+            </div>
+            <ResolutionPreview />
+            <p className="mt-6 text-center text-[14px] font-medium text-zinc-600">
+              The agent can sell, but it cannot invent commerce.
+            </p>
+          </div>
+        </section>
+
+        {/* Product flow */}
+        <section className="px-5 py-20 sm:px-8 sm:py-28 lg:px-10">
+          <div className="mx-auto max-w-7xl">
+            <div className="max-w-2xl">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-zinc-500">How it works</p>
+              <h2 className="mt-4 text-[34px] font-semibold leading-[1.12] tracking-[-0.04em] text-zinc-950 sm:text-[46px]">
+                Start with the business you already run.
+              </h2>
+            </div>
+
+            <ol className="mt-12 grid gap-8 lg:grid-cols-5 lg:gap-5">
+              {PRODUCT_FLOW.map(([title, body], index) => (
+                <li key={title} className="border-l border-zinc-200 pl-5 lg:border-l-0 lg:border-t lg:pl-0 lg:pt-5">
+                  <span className="font-zolofy-mono text-[11px] tabular-nums text-zinc-400">
+                    {String(index + 1).padStart(2, '0')}
+                  </span>
+                  <h3 className="mt-3 text-[16px] font-semibold tracking-[-0.02em] text-zinc-950">{title}</h3>
+                  <p className="mt-2 text-[13.5px] leading-[1.55] text-zinc-600">{body}</p>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </section>
+
+        {/* Website agent value */}
+        <section className="border-y border-zinc-200 bg-[#f5f5f7] px-5 py-20 sm:px-8 sm:py-28 lg:px-10">
+          <div className="mx-auto grid max-w-7xl gap-12 lg:grid-cols-[0.9fr_1.1fr] lg:items-start lg:gap-20">
+            <div>
+              <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-zinc-500">On your website</p>
+              <h2 className="mt-4 text-[34px] font-semibold leading-[1.12] tracking-[-0.04em] text-zinc-950 sm:text-[46px]">
+                Your website should do more than collect quote requests.
+              </h2>
+              <p className="mt-5 max-w-lg text-[16px] leading-[1.6] text-zinc-600 sm:text-[17px]">
+                Zolofy continues the commercial conversation—qualifying the buyer, applying your
+                rules, and moving eligible requests towards an offer or a useful handoff.
+              </p>
+            </div>
+
+            <div>
+              <div className="overflow-hidden rounded-2xl border border-zinc-200 bg-white">
+                <div className="grid gap-4 border-b border-zinc-200 p-6 sm:grid-cols-[140px_1fr] sm:items-center sm:p-7">
+                  <p className="text-[12px] font-semibold uppercase tracking-[0.1em] text-zinc-400">Typical website</p>
+                  <p className="text-[18px] font-medium tracking-[-0.02em] text-zinc-500">Request a quote <span className="mx-2 text-zinc-300">→</span> wait</p>
+                </div>
+                <div className="grid gap-4 p-6 sm:grid-cols-[140px_1fr] sm:items-center sm:p-7">
+                  <p className="text-[12px] font-semibold uppercase tracking-[0.1em] text-zinc-950">With Zolofy</p>
+                  <p className="text-[18px] font-semibold leading-[1.5] tracking-[-0.025em] text-zinc-950">
+                    Conversation <span className="mx-1 text-zinc-300">→</span> qualification <span className="mx-1 text-zinc-300">→</span> resolution <span className="mx-1 text-zinc-300">→</span> offer or handoff
+                  </p>
+                </div>
+              </div>
+
+              <ul className="mt-8 grid gap-x-8 gap-y-4 sm:grid-cols-2">
+                {WEBSITE_AGENT_BENEFITS.map((benefit) => (
+                  <li key={benefit} className="flex items-center gap-3 text-[14px] text-zinc-700">
+                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-zinc-950 text-[11px] text-white" aria-hidden="true">✓</span>
+                    {benefit}
                   </li>
                 ))}
               </ul>
             </div>
-          </section>
-        )}
+          </div>
+        </section>
+
+        {/* Open Commerce */}
+        <section id="open-commerce" className="scroll-mt-16 bg-zinc-950 px-5 py-20 text-white sm:px-8 sm:py-28 lg:px-10">
+          <div className="mx-auto max-w-7xl">
+            <div className="max-w-3xl">
+              <p className="text-[12px] font-semibold uppercase tracking-[0.14em] text-zinc-500">The authority underneath</p>
+              <h2 className="mt-4 text-[34px] font-semibold leading-[1.12] tracking-[-0.04em] sm:text-[46px]">
+                Powered by Open Commerce
+              </h2>
+              <p className="mt-5 max-w-2xl text-[16px] leading-[1.65] text-zinc-400 sm:text-[17px]">
+                Open Commerce is the merchant-authority layer underneath Zolofy. It turns buyer
+                requirements and merchant-approved rules into controlled commercial outcomes.
+              </p>
+            </div>
+
+            <ol className="mt-12 grid overflow-hidden rounded-2xl border border-zinc-800 bg-zinc-900 lg:grid-cols-4 lg:divide-x lg:divide-zinc-800">
+              {[
+                ['Buyer intent', 'A customer explains what they need.'],
+                ['Zolofy', 'Understands, qualifies and structures the request.'],
+                ['Open Commerce', 'Applies approved pricing, rules and terms.'],
+                ['Outcome', 'Merchant-approved offer or qualified handoff.'],
+              ].map(([title, body], index) => (
+                <li key={title} className="border-b border-zinc-800 p-6 last:border-b-0 lg:border-b-0 sm:p-7">
+                  <span className="font-zolofy-mono text-[10px] text-zinc-600">{String(index + 1).padStart(2, '0')}</span>
+                  <h3 className="mt-4 text-[16px] font-semibold tracking-[-0.02em] text-white">
+                    {title}
+                    {index < 3 && <span className="ml-2 hidden text-zinc-600 lg:inline" aria-hidden="true">→</span>}
+                  </h3>
+                  <p className="mt-2 text-[13.5px] leading-[1.55] text-zinc-400">{body}</p>
+                </li>
+              ))}
+            </ol>
+
+            <p className="mt-6 max-w-3xl text-[13px] leading-[1.6] text-zinc-500">
+              The same merchant definition can support the website, APIs and compatible agent
+              channels without giving any agent permission to invent price or policy.
+            </p>
+          </div>
+        </section>
+
+        {/* Final CTA */}
+        <section className="px-5 py-20 sm:px-8 sm:py-28 lg:px-10">
+          <div className="mx-auto max-w-4xl text-center">
+            <h2 className="text-[36px] font-semibold leading-[1.08] tracking-[-0.045em] text-zinc-950 sm:text-[52px]">
+              Turn your quote flow into a sales flow.
+            </h2>
+            <p className="mx-auto mt-5 max-w-xl text-[16px] leading-[1.6] text-zinc-600">
+              Start from your existing website, then decide exactly what Zolofy is allowed to use.
+            </p>
+
+            <form
+              className="mx-auto mt-9 flex max-w-3xl flex-col gap-2 sm:flex-row"
+              onSubmit={(e) => { e.preventDefault(); startAnalysis(); }}
+            >
+              <label htmlFor="oc-site-final" className="sr-only">Your business website</label>
+              <input
+                id="oc-site-final"
+                type="url"
+                inputMode="url"
+                autoComplete="url"
+                required
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="https://yourbusiness.com"
+                className="h-14 min-w-0 flex-1 rounded-xl border border-zinc-300 bg-white px-4 text-[16px] text-zinc-950 outline-none transition-colors placeholder:text-zinc-400 focus:border-zinc-950 focus:ring-1 focus:ring-zinc-950"
+              />
+              <button
+                type="submit"
+                className="h-14 shrink-0 rounded-xl bg-zinc-950 px-6 text-[15px] font-medium text-white transition-colors hover:bg-black"
+              >
+                Build from my business
+              </button>
+            </form>
+            <Link
+              href="/merchant-lab"
+              className="mt-6 inline-flex min-h-11 items-center text-[14px] font-medium text-zinc-600 underline decoration-zinc-300 underline-offset-4 transition-colors hover:text-zinc-950 hover:decoration-zinc-950"
+            >
+              Explore Merchant Lab
+            </Link>
+          </div>
+        </section>
       </div>
     );
   }

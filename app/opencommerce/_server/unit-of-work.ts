@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto';
 
 import { OpenCommerceService } from '../../../packages/opencommerce-core/src/index';
+import { coreMandateJwtAuthority } from '../../api/mandate/merchantSigning';
 import type { OpenCommerceSql, OpenCommerceTransactionSql } from './database';
 import {
   PostgresContractRepository,
   PostgresEventRepository,
+  PostgresExecutionRepository,
+  PostgresMandateRepository,
   PostgresQuoteRepository,
+  PostgresSessionRepository,
   type PostgresEventRepositoryOptions,
 } from './postgres-repositories';
 
@@ -32,6 +36,9 @@ export type CoreTransactionContext = {
   readonly sql: OpenCommerceTransactionSql;
   readonly contracts: PostgresContractRepository;
   readonly quotes: PostgresQuoteRepository;
+  readonly sessions: PostgresSessionRepository;
+  readonly mandates: PostgresMandateRepository;
+  readonly executions: PostgresExecutionRepository;
   readonly events: PostgresEventRepository;
   readonly service: OpenCommerceService;
 };
@@ -72,6 +79,12 @@ export function operationFingerprint(value: unknown): string {
   const encoded = JSON.stringify(canonicalOperationValue(value));
   return `sha256:${createHash('sha256').update(encoded).digest('hex')}`;
 }
+
+const nodeHasher = {
+  async sha256Hex(bytes: Uint8Array): Promise<string> {
+    return createHash('sha256').update(bytes).digest('hex');
+  },
+};
 
 export type DurableOperationOptions<T> = {
   readonly operationType: string;
@@ -148,14 +161,31 @@ export async function runCoreTransaction<T>(
     `;
     const contracts = new PostgresContractRepository(transaction, true);
     const quotes = new PostgresQuoteRepository(transaction, contracts, true);
+    const sessions = new PostgresSessionRepository(transaction, contracts, quotes, true);
+    const mandates = new PostgresMandateRepository(transaction, true);
+    const executions = new PostgresExecutionRepository(transaction, true);
     const events = new PostgresEventRepository(transaction, options.events);
     const service = new OpenCommerceService({
       contracts,
       quotes,
+      sessions,
+      mandates,
+      executions,
       events,
       eventId,
+      hasher: nodeHasher,
+      mandateAuthorization: coreMandateJwtAuthority,
     });
-    return callback({ sql: transaction, contracts, quotes, events, service });
+    return callback({
+      sql: transaction,
+      contracts,
+      quotes,
+      sessions,
+      mandates,
+      executions,
+      events,
+      service,
+    });
   });
   // Postgres.js unwraps callback arrays at the type level even when the callback
   // returns an application object. Runtime preserves the callback result.

@@ -32,6 +32,14 @@ export interface ContractRepository {
   /** The contract currently serving buyers for this merchant, if any. */
   getPublishedContract(merchantId: MerchantId): Promise<CommerceContractV0 | null>;
 
+  /** Exact stored version/hash binding, used by durable derived objects. */
+  getExactContractVersion(
+    merchantId: MerchantId,
+    contractId: ContractId,
+    version: number,
+    contractHash: string,
+  ): Promise<CommerceContractV0 | null>;
+
   putDraft(merchantId: MerchantId, contract: CommerceContractV0): Promise<void>;
 
   /**

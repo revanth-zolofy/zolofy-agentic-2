@@ -10,7 +10,11 @@ import type {
   ContractSummary,
   MerchantId,
 } from '../src/ports/contract-repository.ts';
-import { InMemoryEventRepository, InMemoryQuoteRepository } from './helpers/in-memory-repositories.ts';
+import {
+  InMemoryEventRepository,
+  InMemoryQuoteRepository,
+  InMemorySessionRepository,
+} from './helpers/in-memory-repositories.ts';
 import { hashedLodgingContract } from './fixtures/synthetic.ts';
 
 class InMemoryContractRepository implements ContractRepository {
@@ -48,6 +52,20 @@ class InMemoryContractRepository implements ContractRepository {
       : null;
   }
 
+  async getExactContractVersion(
+    merchantId: MerchantId,
+    contractId: ContractId,
+    version: number,
+    contractHash: string,
+  ): Promise<CommerceContractV0 | null> {
+    return this.current.merchant_id === merchantId &&
+      this.current.contract_id === contractId &&
+      this.current.version === version &&
+      this.current.contract_hash === contractHash
+      ? this.current
+      : null;
+  }
+
   async putDraft(_merchantId: MerchantId, contract: CommerceContractV0): Promise<void> {
     this.current = contract;
   }
@@ -67,9 +85,10 @@ function eventId(operationKey: string, ordinal: number, type: string): string {
 function harness(contract: CommerceContractV0) {
   const contracts = new InMemoryContractRepository(contract);
   const quotes = new InMemoryQuoteRepository();
+  const sessions = new InMemorySessionRepository();
   const events = new InMemoryEventRepository();
-  const service = new OpenCommerceService({ contracts, quotes, events, eventId });
-  return { contracts, quotes, events, service };
+  const service = new OpenCommerceService({ contracts, quotes, sessions, events, eventId });
+  return { contracts, quotes, sessions, events, service };
 }
 
 function hasServiceCode(code: ApplicationServiceError['code']) {
@@ -103,8 +122,9 @@ describe('OpenCommerce application service', () => {
     const published = { ...draft, status: 'published' as const };
     const contracts = new InMemoryContractRepository(published);
     const quotes = new InMemoryQuoteRepository();
+    const sessions = new InMemorySessionRepository();
     const events = new InMemoryEventRepository();
-    const service = new OpenCommerceService({ contracts, quotes, events, eventId });
+    const service = new OpenCommerceService({ contracts, quotes, sessions, events, eventId });
 
     const created = await service.createDraftQuote({
       merchantId: published.merchant_id,
@@ -143,8 +163,9 @@ describe('OpenCommerce application service', () => {
     const published = { ...draft, status: 'published' as const };
     const contracts = new InMemoryContractRepository(published);
     const quotes = new InMemoryQuoteRepository();
+    const sessions = new InMemorySessionRepository();
     const events = new InMemoryEventRepository();
-    const service = new OpenCommerceService({ contracts, quotes, events, eventId });
+    const service = new OpenCommerceService({ contracts, quotes, sessions, events, eventId });
 
     const created = await service.createDraftQuote({
       merchantId: published.merchant_id,
@@ -191,8 +212,9 @@ describe('OpenCommerce application service', () => {
     const published = { ...draft, status: 'published' as const };
     const contracts = new InMemoryContractRepository(published);
     const quotes = new InMemoryQuoteRepository();
+    const sessions = new InMemorySessionRepository();
     const events = new InMemoryEventRepository();
-    const service = new OpenCommerceService({ contracts, quotes, events, eventId });
+    const service = new OpenCommerceService({ contracts, quotes, sessions, events, eventId });
 
     const created = await service.createDraftQuote({
       merchantId: published.merchant_id,

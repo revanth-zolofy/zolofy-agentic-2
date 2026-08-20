@@ -16,11 +16,21 @@ import {
   type QuoteId,
   type QuoteRepository,
   type QuoteSummary,
+  type CommerceSession,
+  type SessionRepository,
+  type MandateRecord,
+  type MandateRepository,
+  type MandateSummary,
+  type ExecutionAttempt,
+  type ExecutionRepository,
 } from '../../../packages/opencommerce-core/src/index';
 import type { OpenCommerceQueryable } from './database';
 import {
   loadStoredEvent,
+  loadStoredExecution,
+  loadStoredMandate,
   loadStoredQuote,
+  loadStoredSession,
   quoteWithoutStatus,
 } from './stored-domain-validation';
 
@@ -35,6 +45,18 @@ export type PostgresRepositoryErrorCode =
   | 'QUOTE_IMMUTABLE'
   | 'QUOTE_TRANSITION_INVALID'
   | 'QUOTE_CONTRACT_MISMATCH'
+  | 'SESSION_INVALID'
+  | 'SESSION_NOT_FOUND'
+  | 'SESSION_CONTRACT_MISMATCH'
+  | 'SESSION_QUOTE_MISMATCH'
+  | 'MANDATE_INVALID'
+  | 'MANDATE_NOT_FOUND'
+  | 'MANDATE_IMMUTABLE'
+  | 'MANDATE_ACTIVE_CONFLICT'
+  | 'EXECUTION_INVALID'
+  | 'EXECUTION_NOT_FOUND'
+  | 'EXECUTION_IMMUTABLE'
+  | 'EXECUTION_OPEN_CONFLICT'
   | 'EVENT_INVALID'
   | 'EVENT_ID_CONFLICT'
   | 'STORAGE_CORRUPT';
@@ -52,14 +74,76 @@ export class PostgresRepositoryError extends Error {
 
 type ContractRow = { readonly document: unknown };
 type QuoteRow = { readonly document: unknown };
+type SessionRow = {
+  readonly merchant_id: string;
+  readonly session_id: string;
+  readonly contract_id: string;
+  readonly contract_version: number;
+  readonly contract_hash: string;
+  readonly intent_snapshot: string;
+  readonly input_snapshot: unknown;
+  readonly quote_id: string | null;
+  readonly state: string;
+  readonly created_at: Date | string;
+  readonly updated_at: Date | string;
+  readonly document: unknown;
+};
 type EventRow = {
   readonly event_id: string;
   readonly merchant_id: string;
+  readonly session_id: string | null;
   readonly quote_id: string | null;
+  readonly mandate_id: string | null;
   readonly type: string;
   readonly payload: unknown;
   readonly occurred_at: Date | string;
   readonly idempotency_key: string;
+};
+type ExecutionRow = {
+  readonly merchant_id: string;
+  readonly execution_attempt_id: string;
+  readonly session_id: string;
+  readonly quote_id: string;
+  readonly mandate_id: string;
+  readonly contract_id: string;
+  readonly contract_version: number;
+  readonly contract_hash: string;
+  readonly adapter_id: string;
+  readonly currency: string;
+  readonly total_amount_minor: number | string;
+  readonly state: string;
+  readonly provider_reference: string | null;
+  readonly failure_code: string | null;
+  readonly failure_reason: string | null;
+  readonly reconcile_count: number;
+  readonly document: unknown;
+  readonly created_at: Date | string;
+  readonly updated_at: Date | string;
+  readonly succeeded_at: Date | string | null;
+  readonly failed_at: Date | string | null;
+  readonly in_doubt_at: Date | string | null;
+};
+type MandateRow = {
+  readonly merchant_id: string;
+  readonly mandate_id: string;
+  readonly session_id: string;
+  readonly quote_id: string;
+  readonly contract_id: string;
+  readonly contract_version: number;
+  readonly contract_hash: string;
+  readonly currency: string;
+  readonly total_amount_minor: number | string;
+  readonly body: unknown;
+  readonly body_digest: string;
+  readonly merchant_authorization: string;
+  readonly status: string;
+  readonly issued_at: Date | string;
+  readonly expires_at: Date | string;
+  readonly created_at: Date | string;
+  readonly updated_at: Date | string;
+  readonly consumed_at: Date | string | null;
+  readonly expired_at: Date | string | null;
+  readonly revoked_at: Date | string | null;
 };
 
 function iso(value: Date | string): string {
@@ -481,11 +565,490 @@ export class PostgresQuoteRepository implements QuoteRepository {
   }
 }
 
+function sameSessionIdentity(left: CommerceSession, right: CommerceSession): boolean {
+  return (
+    left.session_id === right.session_id &&
+    left.merchant_id === right.merchant_id &&
+    left.contract_id === right.contract_id &&
+    left.contract_version === right.contract_version &&
+    left.contract_hash === right.contract_hash &&
+    left.intent_snapshot === right.intent_snapshot &&
+    left.created_at === right.created_at &&
+    sameCanonical(left.input_snapshot, right.input_snapshot)
+  );
+}
+
+function sessionFromRow(row: SessionRow, merchantId: string): CommerceSession {
+  const projected = loadStoredSession({
+    session_id: row.session_id,
+    merchant_id: row.merchant_id,
+    contract_id: row.contract_id,
+    contract_version: row.contract_version,
+    contract_hash: row.contract_hash,
+    intent_snapshot: row.intent_snapshot,
+    input_snapshot: row.input_snapshot,
+    ...(row.quote_id === null ? {} : { quote_id: row.quote_id }),
+    state: row.state,
+    created_at: iso(row.created_at),
+    updated_at: iso(row.updated_at),
+  }, merchantId);
+  if (!sameCanonical(projected, row.document)) {
+    throw new PostgresRepositoryError(
+      'STORAGE_CORRUPT',
+      'Stored Session document differs from its projected columns',
+    );
+  }
+  return projected;
+}
+
+export class PostgresSessionRepository implements SessionRepository {
+  constructor(
+    private readonly sql: OpenCommerceQueryable,
+    private readonly contracts = new PostgresContractRepository(sql),
+    private readonly quotes = new PostgresQuoteRepository(sql, contracts),
+    private readonly lockReads = false,
+  ) {}
+
+  async getSession(merchantId: MerchantId, sessionId: string): Promise<CommerceSession | null> {
+    const rows = this.lockReads
+      ? await this.sql<SessionRow[]>`
+          SELECT merchant_id, session_id, contract_id, contract_version, contract_hash,
+                 intent_snapshot, input_snapshot, quote_id, state, created_at, updated_at, document
+          FROM opencommerce_sessions
+          WHERE merchant_id = ${merchantId} AND session_id = ${sessionId}
+          LIMIT 1
+          FOR UPDATE
+        `
+      : await this.sql<SessionRow[]>`
+          SELECT merchant_id, session_id, contract_id, contract_version, contract_hash,
+                 intent_snapshot, input_snapshot, quote_id, state, created_at, updated_at, document
+          FROM opencommerce_sessions
+          WHERE merchant_id = ${merchantId} AND session_id = ${sessionId}
+          LIMIT 1
+        `;
+    return rows[0] === undefined ? null : sessionFromRow(rows[0], merchantId);
+  }
+
+  async createSession(merchantId: MerchantId, session: CommerceSession): Promise<void> {
+    const candidate = loadStoredSession(session, merchantId);
+    if (candidate.state !== 'resolving') {
+      throw new PostgresRepositoryError('SESSION_INVALID', 'Session must be created in resolving state');
+    }
+    const bound = await this.contracts.getExactContractVersion(
+      merchantId,
+      candidate.contract_id,
+      candidate.contract_version,
+      candidate.contract_hash,
+    );
+    if (bound === null || bound.status !== 'published') {
+      throw new PostgresRepositoryError(
+        'SESSION_CONTRACT_MISMATCH',
+        'Session does not bind to an exact published Contract version and hash',
+      );
+    }
+    await ensureMerchant(this.sql, merchantId);
+    await this.sql`
+      INSERT INTO opencommerce_sessions (
+        merchant_id,
+        session_id,
+        contract_id,
+        contract_version,
+        contract_hash,
+        intent_snapshot,
+        input_snapshot,
+        quote_id,
+        state,
+        document,
+        created_at,
+        updated_at
+      ) VALUES (
+        ${merchantId},
+        ${candidate.session_id},
+        ${candidate.contract_id},
+        ${candidate.contract_version},
+        ${candidate.contract_hash},
+        ${candidate.intent_snapshot},
+        ${json(this.sql, candidate.input_snapshot)},
+        null,
+        ${candidate.state},
+        ${json(this.sql, candidate)},
+        ${candidate.created_at},
+        ${candidate.updated_at}
+      )
+    `;
+  }
+
+  async completeSession(merchantId: MerchantId, session: CommerceSession): Promise<void> {
+    const candidate = loadStoredSession(session, merchantId);
+    if (candidate.state === 'resolving') {
+      throw new PostgresRepositoryError('SESSION_INVALID', 'Session completion requires a terminal Sprint 1 state');
+    }
+    const rows = await this.sql<SessionRow[]>`
+      SELECT merchant_id, session_id, contract_id, contract_version, contract_hash,
+             intent_snapshot, input_snapshot, quote_id, state, created_at, updated_at, document
+      FROM opencommerce_sessions
+      WHERE merchant_id = ${merchantId} AND session_id = ${candidate.session_id}
+      LIMIT 1
+      FOR UPDATE
+    `;
+    if (rows[0] === undefined) {
+      throw new PostgresRepositoryError('SESSION_NOT_FOUND', `Session "${candidate.session_id}" was not found`);
+    }
+    const previous = sessionFromRow(rows[0], merchantId);
+    if (previous.state !== 'resolving' || !sameSessionIdentity(previous, candidate)) {
+      throw new PostgresRepositoryError('SESSION_INVALID', 'Session immutable fields or transition are invalid');
+    }
+    if (candidate.quote_id !== undefined) {
+      const quote = await this.quotes.getQuote(merchantId, candidate.quote_id);
+      if (
+        quote === null ||
+        quote.contract_id !== candidate.contract_id ||
+        quote.contract_version !== candidate.contract_version ||
+        quote.contract_hash !== candidate.contract_hash
+      ) {
+        throw new PostgresRepositoryError(
+          'SESSION_QUOTE_MISMATCH',
+          'Session Quote link does not match the same exact Contract binding',
+        );
+      }
+    }
+    await this.sql`
+      UPDATE opencommerce_sessions
+      SET state = ${candidate.state},
+          quote_id = ${candidate.quote_id ?? null},
+          document = ${json(this.sql, candidate)},
+          updated_at = ${candidate.updated_at}
+      WHERE merchant_id = ${merchantId} AND session_id = ${candidate.session_id}
+    `;
+  }
+}
+
+function mandateFromRow(row: MandateRow, merchantId: string): MandateRecord {
+  const projected = loadStoredMandate({
+    body: row.body,
+    body_digest: row.body_digest,
+    merchant_authorization: row.merchant_authorization,
+    status: row.status,
+    created_at: iso(row.created_at),
+    updated_at: iso(row.updated_at),
+    ...(row.consumed_at === null ? {} : { consumed_at: iso(row.consumed_at) }),
+    ...(row.expired_at === null ? {} : { expired_at: iso(row.expired_at) }),
+    ...(row.revoked_at === null ? {} : { revoked_at: iso(row.revoked_at) }),
+  }, merchantId);
+  if (
+    projected.body.mandate_id !== row.mandate_id ||
+    projected.body.session_id !== row.session_id ||
+    projected.body.quote_id !== row.quote_id ||
+    projected.body.contract_id !== row.contract_id ||
+    projected.body.contract_version !== row.contract_version ||
+    projected.body.contract_hash !== row.contract_hash ||
+    projected.body.total.currency !== row.currency ||
+    projected.body.total.amount_minor !== Number(row.total_amount_minor) ||
+    projected.body.issued_at !== iso(row.issued_at) ||
+    projected.body.expires_at !== iso(row.expires_at)
+  ) {
+    throw new PostgresRepositoryError(
+      'STORAGE_CORRUPT',
+      'Stored Mandate body differs from its projected columns',
+    );
+  }
+  return projected;
+}
+
+function mandateSummary(mandate: MandateRecord): MandateSummary {
+  return {
+    mandate_id: mandate.body.mandate_id,
+    merchant_id: mandate.body.merchant_id,
+    session_id: mandate.body.session_id,
+    quote_id: mandate.body.quote_id,
+    status: mandate.status,
+    expires_at: mandate.body.expires_at,
+    updated_at: mandate.updated_at,
+  };
+}
+
+export class PostgresMandateRepository implements MandateRepository {
+  constructor(private readonly sql: OpenCommerceQueryable, private readonly lockReads = false) {}
+
+  async getMandate(merchantId: MerchantId, mandateId: string): Promise<MandateRecord | null> {
+    const rows = this.lockReads
+      ? await this.sql<MandateRow[]>`
+          SELECT merchant_id, mandate_id, session_id, quote_id, contract_id, contract_version,
+                 contract_hash, currency, total_amount_minor, body, body_digest,
+                 merchant_authorization, status, issued_at, expires_at, created_at, updated_at,
+                 consumed_at, expired_at, revoked_at
+          FROM opencommerce_mandates
+          WHERE merchant_id = ${merchantId} AND mandate_id = ${mandateId}
+          LIMIT 1
+          FOR UPDATE
+        `
+      : await this.sql<MandateRow[]>`
+          SELECT merchant_id, mandate_id, session_id, quote_id, contract_id, contract_version,
+                 contract_hash, currency, total_amount_minor, body, body_digest,
+                 merchant_authorization, status, issued_at, expires_at, created_at, updated_at,
+                 consumed_at, expired_at, revoked_at
+          FROM opencommerce_mandates
+          WHERE merchant_id = ${merchantId} AND mandate_id = ${mandateId}
+          LIMIT 1
+        `;
+    return rows[0] === undefined ? null : mandateFromRow(rows[0], merchantId);
+  }
+
+  async listMandates(merchantId: MerchantId): Promise<readonly MandateSummary[]> {
+    const rows = await this.sql<MandateRow[]>`
+      SELECT merchant_id, mandate_id, session_id, quote_id, contract_id, contract_version,
+             contract_hash, currency, total_amount_minor, body, body_digest,
+             merchant_authorization, status, issued_at, expires_at, created_at, updated_at,
+             consumed_at, expired_at, revoked_at
+      FROM opencommerce_mandates
+      WHERE merchant_id = ${merchantId}
+      ORDER BY created_at DESC, mandate_id
+    `;
+    return rows.map((row) => mandateSummary(mandateFromRow(row, merchantId)));
+  }
+
+  async getActiveMandateForSession(merchantId: MerchantId, sessionId: string): Promise<MandateRecord | null> {
+    const rows = await this.sql<MandateRow[]>`
+      SELECT merchant_id, mandate_id, session_id, quote_id, contract_id, contract_version,
+             contract_hash, currency, total_amount_minor, body, body_digest,
+             merchant_authorization, status, issued_at, expires_at, created_at, updated_at,
+             consumed_at, expired_at, revoked_at
+      FROM opencommerce_mandates
+      WHERE merchant_id = ${merchantId} AND session_id = ${sessionId} AND status = 'active'
+      LIMIT 1
+      FOR UPDATE
+    `;
+    return rows[0] === undefined ? null : mandateFromRow(rows[0], merchantId);
+  }
+
+  async getActiveMandateForQuote(merchantId: MerchantId, quoteId: string): Promise<MandateRecord | null> {
+    const rows = await this.sql<MandateRow[]>`
+      SELECT merchant_id, mandate_id, session_id, quote_id, contract_id, contract_version,
+             contract_hash, currency, total_amount_minor, body, body_digest,
+             merchant_authorization, status, issued_at, expires_at, created_at, updated_at,
+             consumed_at, expired_at, revoked_at
+      FROM opencommerce_mandates
+      WHERE merchant_id = ${merchantId} AND quote_id = ${quoteId} AND status = 'active'
+      LIMIT 1
+      FOR UPDATE
+    `;
+    return rows[0] === undefined ? null : mandateFromRow(rows[0], merchantId);
+  }
+
+  async putMandate(merchantId: MerchantId, mandate: MandateRecord): Promise<void> {
+    const candidate = loadStoredMandate(mandate, merchantId);
+    await ensureMerchant(this.sql, merchantId);
+    try {
+      await this.sql`
+        INSERT INTO opencommerce_mandates (
+          merchant_id, mandate_id, session_id, quote_id, contract_id, contract_version,
+          contract_hash, currency, total_amount_minor, body, body_digest,
+          merchant_authorization, status, issued_at, expires_at, created_at, updated_at,
+          consumed_at, expired_at, revoked_at
+        ) VALUES (
+          ${merchantId}, ${candidate.body.mandate_id}, ${candidate.body.session_id},
+          ${candidate.body.quote_id}, ${candidate.body.contract_id}, ${candidate.body.contract_version},
+          ${candidate.body.contract_hash}, ${candidate.body.total.currency}, ${candidate.body.total.amount_minor},
+          ${json(this.sql, candidate.body)}, ${candidate.body_digest}, ${candidate.merchant_authorization},
+          ${candidate.status}, ${candidate.body.issued_at}, ${candidate.body.expires_at},
+          ${candidate.created_at}, ${candidate.updated_at}, ${candidate.consumed_at ?? null},
+          ${candidate.expired_at ?? null}, ${candidate.revoked_at ?? null}
+        )
+      `;
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+        throw new PostgresRepositoryError('MANDATE_ACTIVE_CONFLICT', 'Active Mandate uniqueness was violated');
+      }
+      throw error;
+    }
+  }
+
+  async transitionMandate(merchantId: MerchantId, mandate: MandateRecord): Promise<void> {
+    const candidate = loadStoredMandate(mandate, merchantId);
+    const rows = await this.sql<MandateRow[]>`
+      UPDATE opencommerce_mandates
+      SET status = ${candidate.status},
+          updated_at = ${candidate.updated_at},
+          consumed_at = ${candidate.consumed_at ?? null},
+          expired_at = ${candidate.expired_at ?? null},
+          revoked_at = ${candidate.revoked_at ?? null}
+      WHERE merchant_id = ${merchantId}
+        AND mandate_id = ${candidate.body.mandate_id}
+        AND status = 'active'
+      RETURNING merchant_id, mandate_id, session_id, quote_id, contract_id, contract_version,
+                contract_hash, currency, total_amount_minor, body, body_digest,
+                merchant_authorization, status, issued_at, expires_at, created_at, updated_at,
+                consumed_at, expired_at, revoked_at
+    `;
+    if (rows[0] === undefined) {
+      throw new PostgresRepositoryError('MANDATE_IMMUTABLE', 'Mandate transition requires an active stored Mandate');
+    }
+    mandateFromRow(rows[0], merchantId);
+  }
+}
+
+function executionFromRow(row: ExecutionRow, merchantId: string): ExecutionAttempt {
+  const projected = loadStoredExecution(row.document, merchantId);
+  if (
+    projected.execution_attempt_id !== row.execution_attempt_id ||
+    projected.merchant_id !== row.merchant_id ||
+    projected.session_id !== row.session_id ||
+    projected.quote_id !== row.quote_id ||
+    projected.mandate_id !== row.mandate_id ||
+    projected.contract_id !== row.contract_id ||
+    projected.contract_version !== row.contract_version ||
+    projected.contract_hash !== row.contract_hash ||
+    projected.adapter_id !== row.adapter_id ||
+    projected.total.currency !== row.currency ||
+    projected.total.amount_minor !== Number(row.total_amount_minor) ||
+    projected.state !== row.state ||
+    projected.reconcile_count !== row.reconcile_count ||
+    (projected.provider_reference ?? null) !== row.provider_reference ||
+    (projected.failure_code ?? null) !== row.failure_code ||
+    (projected.failure_reason ?? null) !== row.failure_reason ||
+    projected.created_at !== iso(row.created_at) ||
+    projected.updated_at !== iso(row.updated_at) ||
+    (projected.succeeded_at ?? null) !== (row.succeeded_at === null ? null : iso(row.succeeded_at)) ||
+    (projected.failed_at ?? null) !== (row.failed_at === null ? null : iso(row.failed_at)) ||
+    (projected.in_doubt_at ?? null) !== (row.in_doubt_at === null ? null : iso(row.in_doubt_at))
+  ) {
+    throw new PostgresRepositoryError(
+      'STORAGE_CORRUPT',
+      'Stored ExecutionAttempt document differs from its projected columns',
+    );
+  }
+  return projected;
+}
+
+export class PostgresExecutionRepository implements ExecutionRepository {
+  constructor(private readonly sql: OpenCommerceQueryable, private readonly lockReads = false) {}
+
+  async getExecution(merchantId: MerchantId, executionAttemptId: string): Promise<ExecutionAttempt | null> {
+    const rows = this.lockReads
+      ? await this.sql<ExecutionRow[]>`
+          SELECT merchant_id, execution_attempt_id, session_id, quote_id, mandate_id,
+                 contract_id, contract_version, contract_hash, adapter_id, currency,
+                 total_amount_minor, state, provider_reference, failure_code, failure_reason,
+                 reconcile_count, document, created_at, updated_at, succeeded_at, failed_at, in_doubt_at
+          FROM opencommerce_executions
+          WHERE merchant_id = ${merchantId} AND execution_attempt_id = ${executionAttemptId}
+          LIMIT 1
+          FOR UPDATE
+        `
+      : await this.sql<ExecutionRow[]>`
+          SELECT merchant_id, execution_attempt_id, session_id, quote_id, mandate_id,
+                 contract_id, contract_version, contract_hash, adapter_id, currency,
+                 total_amount_minor, state, provider_reference, failure_code, failure_reason,
+                 reconcile_count, document, created_at, updated_at, succeeded_at, failed_at, in_doubt_at
+          FROM opencommerce_executions
+          WHERE merchant_id = ${merchantId} AND execution_attempt_id = ${executionAttemptId}
+          LIMIT 1
+        `;
+    return rows[0] === undefined ? null : executionFromRow(rows[0], merchantId);
+  }
+
+  async listSessionExecutions(merchantId: MerchantId, sessionId: string): Promise<readonly ExecutionAttempt[]> {
+    const rows = await this.sql<ExecutionRow[]>`
+      SELECT merchant_id, execution_attempt_id, session_id, quote_id, mandate_id,
+             contract_id, contract_version, contract_hash, adapter_id, currency,
+             total_amount_minor, state, provider_reference, failure_code, failure_reason,
+             reconcile_count, document, created_at, updated_at, succeeded_at, failed_at, in_doubt_at
+      FROM opencommerce_executions
+      WHERE merchant_id = ${merchantId} AND session_id = ${sessionId}
+      ORDER BY created_at, execution_attempt_id
+    `;
+    return rows.map((row) => executionFromRow(row, merchantId));
+  }
+
+  async getOpenExecutionForMandate(merchantId: MerchantId, mandateId: string): Promise<ExecutionAttempt | null> {
+    // Always locked: this read is the gate a concurrent reservation must not pass.
+    const rows = await this.sql<ExecutionRow[]>`
+      SELECT merchant_id, execution_attempt_id, session_id, quote_id, mandate_id,
+             contract_id, contract_version, contract_hash, adapter_id, currency,
+             total_amount_minor, state, provider_reference, failure_code, failure_reason,
+             reconcile_count, document, created_at, updated_at, succeeded_at, failed_at, in_doubt_at
+      FROM opencommerce_executions
+      WHERE merchant_id = ${merchantId}
+        AND mandate_id = ${mandateId}
+        AND state IN ('pending', 'in_doubt')
+      LIMIT 1
+      FOR UPDATE
+    `;
+    return rows[0] === undefined ? null : executionFromRow(rows[0], merchantId);
+  }
+
+  async putExecution(merchantId: MerchantId, attempt: ExecutionAttempt): Promise<void> {
+    const candidate = loadStoredExecution(attempt, merchantId);
+    if (candidate.state !== 'pending') {
+      throw new PostgresRepositoryError('EXECUTION_INVALID', 'ExecutionAttempt must be inserted pending');
+    }
+    await ensureMerchant(this.sql, merchantId);
+    try {
+      await this.sql`
+        INSERT INTO opencommerce_executions (
+          merchant_id, execution_attempt_id, session_id, quote_id, mandate_id,
+          contract_id, contract_version, contract_hash, adapter_id, currency,
+          total_amount_minor, state, reconcile_count, document, created_at, updated_at
+        ) VALUES (
+          ${merchantId}, ${candidate.execution_attempt_id}, ${candidate.session_id},
+          ${candidate.quote_id}, ${candidate.mandate_id}, ${candidate.contract_id},
+          ${candidate.contract_version}, ${candidate.contract_hash}, ${candidate.adapter_id},
+          ${candidate.total.currency}, ${candidate.total.amount_minor}, ${candidate.state},
+          ${candidate.reconcile_count}, ${json(this.sql, candidate)},
+          ${candidate.created_at}, ${candidate.updated_at}
+        )
+      `;
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+        throw new PostgresRepositoryError(
+          'EXECUTION_OPEN_CONFLICT',
+          'An open ExecutionAttempt already exists for this Mandate',
+        );
+      }
+      throw error;
+    }
+  }
+
+  async transitionExecution(merchantId: MerchantId, attempt: ExecutionAttempt): Promise<void> {
+    const candidate = loadStoredExecution(attempt, merchantId);
+    // Compare-and-set against the open states only: a terminal row never moves.
+    const rows = await this.sql<ExecutionRow[]>`
+      UPDATE opencommerce_executions
+      SET state = ${candidate.state},
+          provider_reference = ${candidate.provider_reference ?? null},
+          failure_code = ${candidate.failure_code ?? null},
+          failure_reason = ${candidate.failure_reason ?? null},
+          reconcile_count = ${candidate.reconcile_count},
+          document = ${json(this.sql, candidate)},
+          updated_at = ${candidate.updated_at},
+          succeeded_at = ${candidate.succeeded_at ?? null},
+          failed_at = ${candidate.failed_at ?? null},
+          in_doubt_at = ${candidate.in_doubt_at ?? null}
+      WHERE merchant_id = ${merchantId}
+        AND execution_attempt_id = ${candidate.execution_attempt_id}
+        AND state IN ('pending', 'in_doubt')
+      RETURNING merchant_id, execution_attempt_id, session_id, quote_id, mandate_id,
+                contract_id, contract_version, contract_hash, adapter_id, currency,
+                total_amount_minor, state, provider_reference, failure_code, failure_reason,
+                reconcile_count, document, created_at, updated_at, succeeded_at, failed_at, in_doubt_at
+    `;
+    if (rows[0] === undefined) {
+      throw new PostgresRepositoryError(
+        'EXECUTION_IMMUTABLE',
+        'ExecutionAttempt transition requires a stored open attempt',
+      );
+    }
+    executionFromRow(rows[0], merchantId);
+  }
+}
+
 function eventFromRow(row: EventRow, merchantId: string): CommerceEvent {
   return loadStoredEvent({
     event_id: row.event_id,
     merchant_id: row.merchant_id,
+    ...(row.session_id === null ? {} : { session_id: row.session_id }),
     ...(row.quote_id === null ? {} : { quote_id: row.quote_id }),
+    ...(row.mandate_id === null ? {} : { mandate_id: row.mandate_id }),
     type: row.type,
     payload: row.payload,
     occurred_at: iso(row.occurred_at),
@@ -519,7 +1082,9 @@ export class PostgresEventRepository implements EventRepository {
         INSERT INTO opencommerce_events (
           merchant_id,
           event_id,
+          session_id,
           quote_id,
+          mandate_id,
           type,
           payload,
           occurred_at,
@@ -527,14 +1092,16 @@ export class PostgresEventRepository implements EventRepository {
         ) VALUES (
           ${merchantId},
           ${candidate.event_id},
+          ${candidate.session_id ?? null},
           ${candidate.quote_id ?? null},
+          ${candidate.mandate_id ?? null},
           ${candidate.type},
           ${json(this.sql, candidate.payload)},
           ${candidate.occurred_at},
           ${idempotencyKey}
         )
         ON CONFLICT (merchant_id, idempotency_key) DO NOTHING
-        RETURNING event_id, merchant_id, quote_id, type, payload, occurred_at, idempotency_key
+        RETURNING event_id, merchant_id, session_id, quote_id, mandate_id, type, payload, occurred_at, idempotency_key
       `;
       if (inserted[0] !== undefined) {
         return { appended: true, event: eventFromRow(inserted[0], merchantId) };
@@ -551,7 +1118,7 @@ export class PostgresEventRepository implements EventRepository {
       throw error;
     }
     const replay = await this.sql<EventRow[]>`
-      SELECT event_id, merchant_id, quote_id, type, payload, occurred_at, idempotency_key
+      SELECT event_id, merchant_id, session_id, quote_id, mandate_id, type, payload, occurred_at, idempotency_key
       FROM opencommerce_events
       WHERE merchant_id = ${merchantId} AND idempotency_key = ${idempotencyKey}
       LIMIT 1
@@ -565,17 +1132,27 @@ export class PostgresEventRepository implements EventRepository {
   async listEvents(merchantId: MerchantId, quoteId?: QuoteId): Promise<readonly CommerceEvent[]> {
     const rows = quoteId === undefined
       ? await this.sql<EventRow[]>`
-          SELECT event_id, merchant_id, quote_id, type, payload, occurred_at, idempotency_key
+          SELECT event_id, merchant_id, session_id, quote_id, mandate_id, type, payload, occurred_at, idempotency_key
           FROM opencommerce_events
           WHERE merchant_id = ${merchantId}
           ORDER BY event_sequence
         `
       : await this.sql<EventRow[]>`
-          SELECT event_id, merchant_id, quote_id, type, payload, occurred_at, idempotency_key
+          SELECT event_id, merchant_id, session_id, quote_id, mandate_id, type, payload, occurred_at, idempotency_key
           FROM opencommerce_events
           WHERE merchant_id = ${merchantId} AND quote_id = ${quoteId}
           ORDER BY event_sequence
         `;
+    return rows.map((row) => eventFromRow(row, merchantId));
+  }
+
+  async listSessionEvents(merchantId: MerchantId, sessionId: string): Promise<readonly CommerceEvent[]> {
+    const rows = await this.sql<EventRow[]>`
+      SELECT event_id, merchant_id, session_id, quote_id, mandate_id, type, payload, occurred_at, idempotency_key
+      FROM opencommerce_events
+      WHERE merchant_id = ${merchantId} AND session_id = ${sessionId}
+      ORDER BY event_sequence
+    `;
     return rows.map((row) => eventFromRow(row, merchantId));
   }
 }

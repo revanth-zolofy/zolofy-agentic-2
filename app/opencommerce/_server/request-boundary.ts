@@ -128,8 +128,8 @@ export function validateRawInputs(value: unknown): Record<string, string | numbe
     if (typeof input === 'string' && input.length > 2048) {
       throw new CoreHttpError(400, 'INVALID_INPUTS', `Input "${key}" exceeds the length limit`);
     }
-    if (typeof input === 'number' && !Number.isFinite(input)) {
-      throw new CoreHttpError(400, 'INVALID_INPUTS', `Input "${key}" must be finite`);
+    if (typeof input === 'number' && !Number.isSafeInteger(input)) {
+      throw new CoreHttpError(400, 'INVALID_INPUTS', `Input "${key}" must be a safe integer`);
     }
     result[key] = input;
   }
@@ -138,6 +138,11 @@ export function validateRawInputs(value: unknown): Record<string, string | numbe
 
 function statusForCode(code: string): number {
   if (/NOT_FOUND/.test(code)) return 404;
+  if (
+    code === 'MANDATE_NOT_ACTIVE' ||
+    code === 'EXECUTION_NOT_PENDING' ||
+    code === 'EXECUTION_NOT_IN_DOUBT'
+  ) return 409;
   if (/AUTH|UNAUTHORIZED/.test(code)) return 401;
   if (/CONFLICT|IMMUTABLE|STALE/.test(code)) return 409;
   if (/PUBLICATION|AUTHORIZED|INVALID|MISMATCH|REQUIRED|UNRESOLVABLE/.test(code)) return 422;

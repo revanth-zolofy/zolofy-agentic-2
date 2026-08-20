@@ -1,7 +1,14 @@
-import { createPrivateKey, type KeyObject } from 'node:crypto';
-import { SignJWT } from 'jose';
+import { createHash, createPrivateKey, createPublicKey, type KeyObject } from 'node:crypto';
+import { SignJWT, jwtVerify } from 'jose';
+import {
+  canonicalize,
+  createMandateBody,
+  type MandateAuthorizationVerifier,
+  type MandateBody,
+} from '../../../packages/opencommerce-core/src/index.ts';
 
 const DEMO_UNSIGNED = 'demo-unsigned-mandate';
+const CORE_MANDATE_CONTEXT = 'opencommerce-core-mandate-v1';
 
 function isProductionNodeEnv(): boolean {
   return process.env.NODE_ENV === 'production';
@@ -92,6 +99,18 @@ function loadRsaPrivateKeyForRs256(pem: string): KeyObject {
   }
 }
 
+function requireRsaPrivateKeyForCore(): KeyObject {
+  const pem = normalizeMerchantPrivateKeyFromEnv();
+  if (!pem) {
+    throw new Error('MERCHANT_PRIVATE_KEY is not configured; Core Mandates require RS256 authorization');
+  }
+  return loadRsaPrivateKeyForRs256(pem);
+}
+
+function coreMandateDigest(body: MandateBody): string {
+  return `sha256:${createHash('sha256').update(canonicalize(createMandateBody(body))).digest('hex')}`;
+}
+
 export type SignMerchantMandateArgs = {
   context: string;
   mandateId: string;
@@ -151,3 +170,80 @@ export async function signMerchantMandateJwt(
     return DEMO_UNSIGNED;
   }
 }
+
+export async function signCoreMandateJwt(body: MandateBody, bodyDigest: string): Promise<string> {
+  const normalized = createMandateBody(body);
+  const recalculated = coreMandateDigest(normalized);
+  if (recalculated !== bodyDigest) {
+    throw new Error('Core Mandate body digest mismatch before signing');
+  }
+  const privateKey = requireRsaPrivateKeyForCore();
+  const issuedAtSec = Math.floor(Date.parse(normalized.issued_at) / 1_000);
+  const expiresAtSec = Math.floor(Date.parse(normalized.expires_at) / 1_000);
+  return new SignJWT({
+    ctx: CORE_MANDATE_CONTEXT,
+    mandate_id: normalized.mandate_id,
+    mandate_sha256: bodyDigest,
+    session_id: normalized.session_id,
+    merchant_id: normalized.merchant_id,
+    contract_id: normalized.contract_id,
+    contract_version: normalized.contract_version,
+    contract_hash: normalized.contract_hash,
+    quote_id: normalized.quote_id,
+    amount_minor: normalized.total.amount_minor,
+    currency: normalized.total.currency,
+  })
+    .setProtectedHeader({ alg: 'RS256', typ: 'JWT' })
+    .setIssuedAt(issuedAtSec)
+    .setExpirationTime(expiresAtSec)
+    .setSubject(normalized.mandate_id)
+    .setJti(normalized.mandate_id)
+    .sign(privateKey);
+}
+
+export async function verifyCoreMandateJwt(
+  body: MandateBody,
+  bodyDigest: string,
+  authorization: string,
+): Promise<boolean> {
+  const normalized = createMandateBody(body);
+  const recalculated = coreMandateDigest(normalized);
+  if (recalculated !== bodyDigest) return false;
+  let privateKey: KeyObject;
+  try {
+    privateKey = requireRsaPrivateKeyForCore();
+  } catch {
+    return false;
+  }
+  try {
+    const issuedAtSec = Math.floor(Date.parse(normalized.issued_at) / 1_000);
+    const expiresAtSec = Math.floor(Date.parse(normalized.expires_at) / 1_000);
+    const { payload, protectedHeader } = await jwtVerify(authorization, createPublicKey(privateKey), {
+      algorithms: ['RS256'],
+      subject: normalized.mandate_id,
+      currentDate: new Date(issuedAtSec * 1_000),
+    });
+    if (protectedHeader.alg !== 'RS256') return false;
+    return payload.ctx === CORE_MANDATE_CONTEXT &&
+      payload.jti === normalized.mandate_id &&
+      payload.mandate_id === normalized.mandate_id &&
+      payload.mandate_sha256 === bodyDigest &&
+      payload.session_id === normalized.session_id &&
+      payload.merchant_id === normalized.merchant_id &&
+      payload.contract_id === normalized.contract_id &&
+      payload.contract_version === normalized.contract_version &&
+      payload.contract_hash === normalized.contract_hash &&
+      payload.quote_id === normalized.quote_id &&
+      payload.amount_minor === normalized.total.amount_minor &&
+      payload.currency === normalized.total.currency &&
+      payload.iat === issuedAtSec &&
+      payload.exp === expiresAtSec;
+  } catch {
+    return false;
+  }
+}
+
+export const coreMandateJwtAuthority: MandateAuthorizationVerifier = {
+  signCoreMandate: signCoreMandateJwt,
+  verifyCoreMandate: verifyCoreMandateJwt,
+};

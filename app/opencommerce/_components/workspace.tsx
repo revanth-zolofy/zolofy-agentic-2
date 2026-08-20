@@ -37,10 +37,24 @@ function countUnreviewed(offerings: Offering[]): number {
 }
 
 const STATUS_TONE: Record<ReviewStatus, string> = {
-  unreviewed: 'bg-amber-50 text-amber-700',
-  confirmed: 'bg-emerald-50 text-emerald-700',
-  edited: 'bg-sky-50 text-sky-700',
-  rejected: 'bg-zinc-100 text-zinc-500',
+  unreviewed: 'text-amber-700',
+  confirmed: 'text-emerald-700',
+  edited: 'text-sky-700',
+  rejected: 'text-zinc-500',
+};
+
+const STATUS_DOT: Record<ReviewStatus, string> = {
+  unreviewed: 'bg-amber-500',
+  confirmed: 'bg-emerald-500',
+  edited: 'bg-sky-500',
+  rejected: 'bg-zinc-400',
+};
+
+const STATUS_LABEL: Record<ReviewStatus, string> = {
+  unreviewed: 'Needs review',
+  confirmed: 'Confirmed by merchant',
+  edited: 'Edited by merchant',
+  rejected: 'Rejected by merchant',
 };
 
 function cls(...items: Array<string | false | undefined>) {
@@ -122,34 +136,9 @@ function OfferingForm({
     const flagged = !prov && offering?.needsConfirmation?.includes(f.key);
     return (
       <label key={f.key} className={cls('block', f.type === 'textarea' && 'sm:col-span-2')}>
-        <span className="mb-1 flex flex-wrap items-center gap-2 text-[12px] font-medium text-zinc-700">
+        <span className="mb-1 flex items-center gap-2 text-[13px] font-medium text-zinc-700">
           {f.label}
-          {f.required && <span className="text-zinc-400">required</span>}
-          {prov && status && (
-            <span className={cls('rounded px-1.5 py-0.5 text-[10px] font-medium', STATUS_TONE[status])}>
-              {status}
-            </span>
-          )}
-          {prov && (
-            <span className={cls('rounded px-1.5 py-0.5 font-mono text-[10px]',
-              prov.confidence === 'high' ? 'bg-emerald-50 text-emerald-700'
-                : prov.confidence === 'medium' ? 'bg-amber-50 text-amber-700' : 'bg-red-50 text-red-700')}>
-              {prov.confidence}
-            </span>
-          )}
-          {prov && status === 'unreviewed' && (
-            <span className="ml-auto flex gap-2 text-[11px] font-medium">
-              <button type="button" onClick={(e) => { e.preventDefault(); confirmField(f.key); }}
-                className="text-emerald-700 underline decoration-emerald-300 underline-offset-2">confirm</button>
-              <button type="button" onClick={(e) => { e.preventDefault(); rejectField(f.key, f); }}
-                className="text-red-700 underline decoration-red-300 underline-offset-2">reject</button>
-            </span>
-          )}
-          {flagged && (
-            <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
-              imported — confirm
-            </span>
-          )}
+          {f.required && <span className="text-[11px] font-normal text-zinc-400">required</span>}
         </span>
         {isRelation && relationOptions ? (
           <select className={INPUT} value={form[f.key] ?? ''} onChange={(e) => set(f.key, e.target.value)}>
@@ -182,15 +171,42 @@ function OfferingForm({
             onChange={(e) => set(f.key, e.target.value)}
           />
         )}
-        {f.help && f.type !== 'tags' && <span className="mt-1 block text-[11px] text-zinc-400">{f.help}</span>}
-        {prov && (
-          <span className="mt-1 block truncate text-[11px] text-zinc-400">
-            <a href={prov.sourceUrl} target="_blank" rel="noreferrer"
-              className="underline decoration-zinc-300 underline-offset-2 hover:text-zinc-700">
-              {prov.sourceTitle || prov.sourceUrl}
-            </a>
-            {prov.sourceExcerpt && <span title={prov.sourceExcerpt}> · “{prov.sourceExcerpt.slice(0, 90)}{prov.sourceExcerpt.length > 90 ? '…' : ''}”</span>}
-          </span>
+        {f.help && f.type !== 'tags' && <span className="mt-1 block text-[11.5px] text-zinc-400">{f.help}</span>}
+
+        {/* authority: where this value came from and whether the merchant stands behind it */}
+        {prov && status && (
+          <div className="mt-2 rounded-md border border-zinc-100 bg-zinc-50/60 px-2.5 py-2">
+            <p className="truncate text-[11.5px] text-zinc-500">
+              Source:{' '}
+              <a href={prov.sourceUrl} target="_blank" rel="noreferrer"
+                className="text-zinc-600 underline decoration-zinc-300 underline-offset-2 hover:text-zinc-900">
+                {prov.sourceTitle || prov.sourceUrl}
+              </a>
+            </p>
+            <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+              <p className="flex items-center gap-1.5 text-[11.5px] font-medium">
+                <span className={cls('h-1.5 w-1.5 rounded-full', STATUS_DOT[status])} aria-hidden />
+                <span className={STATUS_TONE[status]}>Status: {STATUS_LABEL[status]}</span>
+                <span className="font-normal text-zinc-400">· {prov.confidence} confidence</span>
+              </p>
+              {status === 'unreviewed' && (
+                <span className="flex gap-3 text-[11.5px] font-medium">
+                  <button type="button" onClick={(e) => { e.preventDefault(); confirmField(f.key); }}
+                    className="text-emerald-700 underline decoration-emerald-300 underline-offset-2">Confirm</button>
+                  <button type="button" onClick={(e) => { e.preventDefault(); rejectField(f.key, f); }}
+                    className="text-red-700 underline decoration-red-300 underline-offset-2">Reject</button>
+                </span>
+              )}
+            </div>
+            {prov.sourceExcerpt && (
+              <p className="mt-1 truncate text-[11px] text-zinc-400" title={prov.sourceExcerpt}>
+                “{prov.sourceExcerpt.slice(0, 90)}{prov.sourceExcerpt.length > 90 ? '…' : ''}”
+              </p>
+            )}
+          </div>
+        )}
+        {flagged && (
+          <p className="mt-2 text-[11.5px] font-medium text-amber-700">Imported — confirm before publishing</p>
         )}
       </label>
     );
@@ -243,7 +259,7 @@ function OfferingForm({
       {error && <p className="mt-3 text-[12px] text-red-600">{error}</p>}
       <div className="mt-4 flex items-center gap-2">
         <button type="button" onClick={handleSave}
-          className="h-8 rounded-md bg-zinc-950 px-3 text-[12.5px] font-medium text-white hover:bg-zinc-800">
+          className="h-8 rounded-md bg-emerald-700 px-3 text-[12.5px] font-medium text-white hover:bg-emerald-800">
           Save to draft
         </button>
         <button type="button" onClick={onCancel}
@@ -474,7 +490,7 @@ export default function MerchantWorkspace({ slug }: { slug: string }) {
             Open pilot
           </Link>
           <button type="button" onClick={doPublish} disabled={publishing}
-            className="h-8 rounded-md bg-zinc-950 px-3 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50">
+            className="h-8 rounded-md bg-emerald-700 px-3 text-[12.5px] font-medium text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50 disabled:bg-zinc-950">
             {publishing ? 'Publishing…' : 'Publish contract'}
           </button>
         </div>

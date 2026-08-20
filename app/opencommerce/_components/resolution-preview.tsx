@@ -1,127 +1,74 @@
-/* ------------------------------------------------------------------ */
-/*  Illustrative resolution trace shown beside the onboarding hero.    */
-/*                                                                     */
-/*  Demonstrates the runtime, end to end:                              */
-/*    website → Commerce Contract → buyer intent → constraints         */
-/*    resolved → exact offer → E-SKU → merchant checkout handoff.      */
-/*                                                                     */
-/*  Pure presentation, driven by the configuration below. Not a real   */
-/*  merchant and not connected to any contract.                        */
-/* ------------------------------------------------------------------ */
+const REQUEST =
+  'We need a private jet from Dubai to Los Angeles next Friday evening for 5 passengers. We have several large bags and can leave within two hours of 6 PM.';
 
-const TRACE = {
-  source: 'riverside-kayaks.com',
-  contract: {
-    label: 'Commerce Contract',
-    detail: '14 offerings · 6 pricing rules · 3 policies',
-  },
-  intent: {
-    via: 'via AI agent',
-    text: 'Two of us, Saturday afternoon, under $150.',
-  },
-  constraints: [
-    ['Party of 2', 'within max 6'],
-    ['Saturday 14:00', 'guide available'],
-    ['Water 16°C', 'wetsuit required by policy'],
-  ],
-  offer: {
-    lines: [
-      { label: 'Guided river tour', detail: '2 × $55', amount: '$110' },
-      { label: 'Wetsuit hire', detail: '2 × $12', amount: '$24' },
-    ],
-    total: '$134',
-  },
-  esku: { id: 'esku_7f3a91c4', note: 'priced, rules applied, valid 15 min' },
-  handoff: { target: 'merchant checkout', trace: 'trc_9b21f0' },
-} as const;
+const REQUIREMENTS = [
+  ['Passengers', '5'],
+  ['Departure', 'Friday · around 6 PM'],
+  ['Flexibility', '±2 hours'],
+  ['Aircraft', 'Long-range required'],
+  ['Baggage', 'Several large bags captured'],
+] as const;
 
-function Kicker({ children }: { children: React.ReactNode }) {
+function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
-    <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-400">{children}</p>
+    <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-zinc-500">
+      {children}
+    </p>
   );
 }
 
 export default function ResolutionPreview() {
   return (
-    <div className="rounded-lg border border-zinc-200 bg-white">
-      {/* source → contract */}
-      <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-2.5">
-        <span className="text-[12px] text-zinc-500">{TRACE.source}</span>
-        <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10.5px] font-medium text-zinc-500">
-          Example
-        </span>
-      </div>
-
-      <div className="border-b border-zinc-100 px-4 py-3">
-        <div className="flex items-baseline justify-between gap-3">
-          <span className="text-[12.5px] font-medium text-zinc-900">{TRACE.contract.label}</span>
-          <span className="text-[10.5px] font-medium text-emerald-700">compiled</span>
+    <div className="grid overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-200 lg:grid-cols-2">
+      <article className="bg-white p-6 sm:p-8 lg:min-h-[430px] lg:p-10">
+        <SectionLabel>What the customer asks</SectionLabel>
+        <div className="mt-12 max-w-lg sm:mt-16 lg:mt-20">
+          <span className="block text-[40px] font-medium leading-none tracking-[-0.04em] text-zinc-200" aria-hidden="true">
+            “
+          </span>
+          <blockquote className="mt-1 text-[21px] leading-[1.48] tracking-[-0.025em] text-zinc-800 sm:text-[23px]">
+            {REQUEST}
+          </blockquote>
         </div>
-        <p className="mt-0.5 text-[11.5px] text-zinc-500">{TRACE.contract.detail}</p>
-      </div>
+        <p className="mt-10 text-[13px] text-zinc-400">Natural language, not another quote form.</p>
+      </article>
 
-      {/* buyer intent */}
-      <div className="border-b border-zinc-100 px-4 py-3">
-        <div className="flex items-baseline justify-between gap-3">
-          <Kicker>Buyer intent</Kicker>
-          <span className="text-[10.5px] text-zinc-400">{TRACE.intent.via}</span>
-        </div>
-        <p className="mt-1.5 rounded-md bg-zinc-50 px-3 py-2 text-[12.5px] leading-relaxed text-zinc-700">
-          {TRACE.intent.text}
-        </p>
-      </div>
+      <article className="bg-zinc-50 p-6 sm:p-8 lg:min-h-[430px] lg:p-10">
+        <SectionLabel>What Zolofy prepares</SectionLabel>
 
-      {/* constraints */}
-      <div className="border-b border-zinc-100 px-4 py-3">
-        <Kicker>Constraints resolved</Kicker>
-        <ul className="mt-1.5 space-y-1">
-          {TRACE.constraints.map(([left, right]) => (
-            <li key={left} className="flex items-baseline justify-between gap-3 text-[11.5px]">
-              <span className="flex items-baseline gap-2 text-zinc-700">
-                <span className="translate-y-[-1px] text-[9px] text-emerald-600">●</span>
-                {left}
-              </span>
-              <span className="shrink-0 text-zinc-400">{right}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      {/* exact offer */}
-      <div className="border-b border-zinc-100 px-4 py-3">
-        <Kicker>Exact offer</Kicker>
-        <div className="mt-1.5 space-y-1">
-          {TRACE.offer.lines.map((l) => (
-            <div key={l.label} className="flex items-baseline justify-between gap-3 text-[12px]">
-              <span className="min-w-0 truncate text-zinc-700">
-                {l.label} <span className="text-zinc-400">{l.detail}</span>
-              </span>
-              <span className="shrink-0 tabular-nums text-zinc-900">{l.amount}</span>
-            </div>
-          ))}
-          <div className="flex items-baseline justify-between gap-3 border-t border-zinc-100 pt-1.5 text-[12.5px]">
-            <span className="font-medium text-zinc-900">Total</span>
-            <span className="font-medium tabular-nums text-zinc-900">{TRACE.offer.total}</span>
+        <div className="mt-8 flex items-center gap-3 border-b border-zinc-200 pb-6 sm:mt-10">
+          <div>
+            <p className="text-[11px] uppercase tracking-[0.1em] text-zinc-400">From</p>
+            <p className="mt-1 text-[20px] font-semibold tracking-[-0.03em] text-zinc-950">Dubai</p>
+          </div>
+          <span className="h-px flex-1 bg-zinc-300" aria-hidden="true" />
+          <span className="text-zinc-400" aria-hidden="true">→</span>
+          <span className="h-px flex-1 bg-zinc-300" aria-hidden="true" />
+          <div className="text-right">
+            <p className="text-[11px] uppercase tracking-[0.1em] text-zinc-400">To</p>
+            <p className="mt-1 text-[20px] font-semibold tracking-[-0.03em] text-zinc-950">Los Angeles</p>
           </div>
         </div>
-      </div>
 
-      {/* E-SKU */}
-      <div className="border-b border-zinc-100 px-4 py-3">
-        <div className="flex items-baseline justify-between gap-3">
-          <Kicker>E-SKU issued</Kicker>
-          <code className="text-[11px] text-zinc-900">{TRACE.esku.id}</code>
+        <dl className="divide-y divide-zinc-200">
+          {REQUIREMENTS.map(([label, value]) => (
+            <div key={label} className="grid grid-cols-[106px_1fr] gap-4 py-3 text-[13.5px] sm:grid-cols-[126px_1fr]">
+              <dt className="text-zinc-500">{label}</dt>
+              <dd className="font-medium text-zinc-900">{value}</dd>
+            </div>
+          ))}
+        </dl>
+
+        <div className="mt-5 flex flex-col gap-2 border-t border-zinc-300 pt-5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-[11px] uppercase tracking-[0.1em] text-zinc-400">Commercial status</p>
+            <p className="mt-1 text-[14px] text-zinc-500">Merchant review needed before pricing.</p>
+          </div>
+          <span className="w-fit rounded-full bg-amber-100 px-3 py-1.5 text-[12px] font-semibold text-amber-800">
+            Approval required
+          </span>
         </div>
-        <p className="mt-1 text-[11px] text-zinc-400">{TRACE.esku.note}</p>
-      </div>
-
-      {/* handoff */}
-      <div className="flex items-baseline justify-between gap-3 px-4 py-3">
-        <span className="text-[12px] text-zinc-700">
-          <span className="text-zinc-400">→</span> Handed off to {TRACE.handoff.target}
-        </span>
-        <code className="shrink-0 text-[10.5px] text-zinc-400">{TRACE.handoff.trace}</code>
-      </div>
+      </article>
     </div>
   );
 }

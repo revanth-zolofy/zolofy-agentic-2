@@ -13,6 +13,7 @@
 import type { CommerceContract, PilotFlow } from './types';
 import { hexId } from './types';
 import type { ResolvedOffer, VarMap } from './resolver';
+import { listMerchants } from './store';
 
 export const ESKU_VERSION = '0.1';
 
@@ -36,6 +37,8 @@ export type ESkuCheckout = {
   url?: string;
 };
 
+export type ESkuPolicy = { name: string; summary: string };
+
 export type ESku = {
   version: typeof ESKU_VERSION;
   id: string;
@@ -43,6 +46,12 @@ export type ESku = {
   contract_version: number;
   components: ESkuComponent[];
   resolved_parameters: Record<string, string | number | boolean>;
+  /** Human-readable facts this offer rests on, frozen at resolution time —
+   *  the buyer's resolved request plus every rule/assumption applied.
+   *  Never re-derived later: the contract may have changed since. */
+  applied: string[];
+  /** Merchant policies relevant to this offer, frozen at resolution time. */
+  policies: ESkuPolicy[];
   price: number;
   currency: string;
   status: ESkuStatus;
@@ -87,6 +96,7 @@ export function mintESku(
   const now = Date.now();
   const merchant = contract.merchant;
   const id = `esku_${hexId(8)}`;
+  const resolvedVariables = flow.variables.filter((v) => vars[v.key] !== undefined && vars[v.key] !== '');
   return {
     version: ESKU_VERSION,
     id,
@@ -99,11 +109,14 @@ export function mintESku(
       amount: l.amount,
       basis: l.calcNote,
     })),
-    resolved_parameters: Object.fromEntries(
-      flow.variables
-        .filter((v) => vars[v.key] !== undefined && vars[v.key] !== '')
-        .map((v) => [v.key, vars[v.key]]),
-    ),
+    resolved_parameters: Object.fromEntries(resolvedVariables.map((v) => [v.key, vars[v.key]])),
+    applied: [
+      ...resolvedVariables.map((v) =>
+        `${v.label}: ${v.type === 'boolean' ? (vars[v.key] ? 'Yes' : 'No') : String(vars[v.key])}`),
+      ...offer.assumptions,
+      'Every price shown is merchant-confirmed',
+    ],
+    policies: offer.policies,
     price: offer.total,
     currency: offer.currency,
     status: 'active',
@@ -167,4 +180,15 @@ export function listESkus(slug: string): ESku[] {
   } catch {
     return [];
   }
+}
+
+/** Look up one E-SKU by id, scanning every known merchant's browser-local
+ *  store. Powers /q/[id], which does not carry the merchant slug in its URL. */
+export function findESkuById(id: string): ESku | null {
+  if (typeof window === 'undefined') return null;
+  for (const merchant of listMerchants()) {
+    const found = listESkus(merchant.slug).find((e) => e.id === id);
+    if (found) return found;
+  }
+  return null;
 }

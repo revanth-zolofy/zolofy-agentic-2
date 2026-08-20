@@ -1,5 +1,16 @@
 @import "tailwindcss";
 
+/* Zolofy commerce-resolution surfaces (/opencommerce, /c, /q) — scoped
+ * Geist typography, applied via a wrapper class. Does not affect the
+ * root app, which keeps its own Inter stack. */
+.zolofy-surface {
+  font-family: var(--font-zolofy-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.font-zolofy-mono {
+  font-family: var(--font-zolofy-mono), ui-monospace, "SF Mono", Menlo, monospace;
+  font-feature-settings: "tnum" 1, "cv01" 0;
+}
+
 /* Chat input placeholder: primary accent at 40% opacity */
 input[data-z-chat-input]::placeholder {
   color: rgba(0, 122, 255, 0.4);

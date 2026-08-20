@@ -4,21 +4,34 @@ import {
   evaluatePublication,
   normalizeInputs,
   type CommerceContractV0,
+  type CreateCommerceSessionResult,
   type CreateDraftQuoteResult,
+  type ExecutionAdapter,
+  type ExecutionAdapterOutcome,
+  type ExecutionAttempt,
+  type ExecutionOutcomeResult,
+  type IssueMandateResult,
+  type MandateLifecycleResult,
   type RawInputs,
+  type ReserveExecutionResult,
+  type ValidateMandateResult,
 } from '../../../packages/opencommerce-core/src/index';
 import { toCommerceContractV0 } from '../_lib/core-adapter';
 import type { CoreProjectionReviewRecord } from '../_lib/core-review-store';
 import type { CommerceContract } from '../_lib/types';
 import { openCommerceDatabase } from './database';
+import { mockExecutionAdapter } from './execution-adapters/mock-adapter';
 import {
   PostgresContractRepository,
   PostgresEventRepository,
+  PostgresExecutionRepository,
+  PostgresMandateRepository,
   PostgresQuoteRepository,
   PostgresRepositoryError,
+  PostgresSessionRepository,
 } from './postgres-repositories';
 import { CoreHttpError, isRecord } from './request-boundary';
-import { operationFingerprint, runDurableCoreTransaction } from './unit-of-work';
+import { operationFingerprint, runCoreTransaction, runDurableCoreTransaction } from './unit-of-work';
 
 const QUOTE_TTL_SECONDS = 900;
 
@@ -174,6 +187,345 @@ export async function createPublicDraftQuote(input: {
   );
 }
 
+export async function createPublicCommerceSession(input: {
+  readonly merchantId: string;
+  readonly operationKey: string;
+  readonly intent: string;
+  readonly inputs: RawInputs;
+}): Promise<CreateCommerceSessionResult> {
+  return runDurableCoreTransaction(
+    openCommerceDatabase(),
+    input.merchantId,
+    input.operationKey,
+    {
+      operationType: 'create_session',
+      requestFingerprint: async ({ contracts }) => {
+        const published = await contracts.getPublishedContract(input.merchantId);
+        if (published === null) {
+          throw new CoreHttpError(404, 'PUBLISHED_CONTRACT_NOT_FOUND', 'No authoritative published Core Contract exists for this merchant');
+        }
+        return operationFingerprint({
+          merchant_id: input.merchantId,
+          contract_id: published.contract_id,
+          contract_version: published.version,
+          contract_hash: published.contract_hash,
+          intent_snapshot: input.intent,
+          input_snapshot: input.inputs,
+        });
+      },
+      resultType: 'create_commerce_session_result',
+      resultReference: (result) => result.session.session_id,
+    },
+    async ({ contracts, service }) => {
+      const published = await contracts.getPublishedContract(input.merchantId);
+      if (published === null) {
+        throw new CoreHttpError(404, 'PUBLISHED_CONTRACT_NOT_FOUND', 'No authoritative published Core Contract exists for this merchant');
+      }
+      const now = Date.now();
+      const result = await service.createCommerceSession({
+        merchantId: input.merchantId,
+        contractId: published.contract_id,
+        contractVersion: published.version,
+        contractHash: published.contract_hash,
+        intent: input.intent,
+        inputs: input.inputs,
+        sessionId: `session:${randomUUID()}`,
+        quoteId: `quote:${randomUUID()}`,
+        operationKey: input.operationKey,
+        now,
+      });
+      if (result.quote_result.status === 'created' && result.quote_result.quote.status !== 'needs_merchant_review') {
+        throw new CoreHttpError(500, 'QUOTE_AUTHORITY_VIOLATION', 'Public Session creation may only create needs_merchant_review Quotes');
+      }
+      return result;
+    },
+  );
+}
+
+export async function issueCoreMandate(input: {
+  readonly merchantId: string;
+  readonly sessionId: string;
+  readonly operationKey: string;
+  readonly ttlSeconds: number;
+}): Promise<IssueMandateResult> {
+  return runDurableCoreTransaction(
+    openCommerceDatabase(),
+    input.merchantId,
+    input.operationKey,
+    {
+      operationType: 'issue_mandate',
+      requestFingerprint: operationFingerprint({
+        merchant_id: input.merchantId,
+        session_id: input.sessionId,
+        ttl_seconds: input.ttlSeconds,
+      }),
+      resultType: 'issue_mandate_result',
+      resultReference: (result) => result.mandate.body.mandate_id,
+    },
+    async ({ service }) => service.issueMandate({
+      merchantId: input.merchantId,
+      sessionId: input.sessionId,
+      mandateId: `mandate:${randomUUID()}`,
+      ttlSeconds: input.ttlSeconds,
+      operationKey: input.operationKey,
+      now: Date.now(),
+    }),
+  );
+}
+
+export async function readCoreMandate(merchantId: string, sessionId: string, mandateId: string) {
+  const mandate = await new PostgresMandateRepository(openCommerceDatabase()).getMandate(merchantId, mandateId);
+  if (mandate === null || mandate.body.session_id !== sessionId) {
+    throw new CoreHttpError(404, 'MANDATE_NOT_FOUND', 'Mandate was not found');
+  }
+  return mandate;
+}
+
+export async function validateCoreMandate(input: {
+  readonly merchantId: string;
+  readonly sessionId: string;
+  readonly mandateId: string;
+}): Promise<ValidateMandateResult> {
+  return runCoreTransaction(
+    openCommerceDatabase(),
+    input.merchantId,
+    `validate:${input.mandateId}`,
+    async ({ service }) => service.validateMandate({
+      merchantId: input.merchantId,
+      sessionId: input.sessionId,
+      mandateId: input.mandateId,
+      now: Date.now(),
+    }),
+  );
+}
+
+export async function revokeCoreMandate(input: {
+  readonly merchantId: string;
+  readonly sessionId: string;
+  readonly mandateId: string;
+  readonly operationKey: string;
+}): Promise<MandateLifecycleResult> {
+  return runDurableCoreTransaction(
+    openCommerceDatabase(),
+    input.merchantId,
+    input.operationKey,
+    {
+      operationType: 'revoke_mandate',
+      requestFingerprint: operationFingerprint({
+        merchant_id: input.merchantId,
+        session_id: input.sessionId,
+        mandate_id: input.mandateId,
+      }),
+      resultType: 'revoke_mandate_result',
+      resultReference: (result) => result.mandate.body.mandate_id,
+    },
+    async ({ service }) => service.revokeMandate({
+      merchantId: input.merchantId,
+      sessionId: input.sessionId,
+      mandateId: input.mandateId,
+      operationKey: input.operationKey,
+      now: Date.now(),
+    }),
+  );
+}
+
+const ADAPTER_TIMEOUT_MILLISECONDS = 20_000;
+const MAX_FAILURE_REASON_CHARS = 1024;
+
+function ambiguous(failureCode: string, reason: string): ExecutionAdapterOutcome {
+  return {
+    status: 'in_doubt',
+    failure_code: failureCode,
+    failure_reason: reason.slice(0, MAX_FAILURE_REASON_CHARS),
+  };
+}
+
+function adapterRequest(attempt: ExecutionAttempt) {
+  return {
+    execution_attempt_id: attempt.execution_attempt_id,
+    merchant_id: attempt.merchant_id,
+    session_id: attempt.session_id,
+    quote_id: attempt.quote_id,
+    mandate_id: attempt.mandate_id,
+    amount_minor: attempt.total.amount_minor,
+    currency: attempt.total.currency,
+  };
+}
+
+/**
+ * Call the adapter outside any database transaction.
+ *
+ * Every unknown outcome — a throw, a rejection, a timeout — becomes `in_doubt`,
+ * never `failed`. Reporting an unknown outcome as a clean failure is what lets a
+ * retry double-execute, so this function must never do it.
+ */
+async function callAdapter(
+  adapter: ExecutionAdapter,
+  attempt: ExecutionAttempt,
+  operation: 'execute' | 'reconcile',
+): Promise<ExecutionAdapterOutcome> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const request = adapterRequest(attempt);
+    const timeout = new Promise<ExecutionAdapterOutcome>((resolve) => {
+      timer = setTimeout(
+        () => resolve(ambiguous('adapter_timeout', `Adapter ${operation} exceeded the deadline`)),
+        ADAPTER_TIMEOUT_MILLISECONDS,
+      );
+    });
+    const call = operation === 'execute' ? adapter.execute(request) : adapter.reconcile(request);
+    return await Promise.race([call, timeout]);
+  } catch (error) {
+    return ambiguous(
+      'adapter_error',
+      `Adapter ${operation} failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+export async function readCoreExecution(
+  merchantId: string,
+  sessionId: string,
+  mandateId: string,
+  executionAttemptId: string,
+): Promise<ExecutionAttempt> {
+  const attempt = await new PostgresExecutionRepository(openCommerceDatabase())
+    .getExecution(merchantId, executionAttemptId);
+  if (attempt === null || attempt.session_id !== sessionId || attempt.mandate_id !== mandateId) {
+    throw new CoreHttpError(404, 'EXECUTION_NOT_FOUND', 'Execution attempt was not found');
+  }
+  return attempt;
+}
+
+/**
+ * Reserve -> dispatch -> finalize.
+ *
+ * The reservation commits before the adapter is called, and its
+ * `execution_attempt_id` is the provider idempotency key. Replaying the same
+ * Idempotency-Key replays the reservation receipt and re-reads durable state: a
+ * terminal attempt is returned as-is, and an in_doubt attempt is never
+ * re-dispatched.
+ */
+export async function executeCoreMandate(input: {
+  readonly merchantId: string;
+  readonly sessionId: string;
+  readonly mandateId: string;
+  readonly operationKey: string;
+  readonly adapter?: ExecutionAdapter;
+}): Promise<ExecutionOutcomeResult> {
+  const sql = openCommerceDatabase();
+  const adapter = input.adapter ?? mockExecutionAdapter;
+
+  // Phase A — reserve. Durable and receipt-idempotent before any dispatch.
+  const reserved = await runDurableCoreTransaction<ReserveExecutionResult>(
+    sql,
+    input.merchantId,
+    input.operationKey,
+    {
+      operationType: 'execute_mandate',
+      requestFingerprint: operationFingerprint({
+        merchant_id: input.merchantId,
+        session_id: input.sessionId,
+        mandate_id: input.mandateId,
+        adapter_id: adapter.adapterId,
+      }),
+      resultType: 'reserve_execution_result',
+      resultReference: (result) => result.execution.execution_attempt_id,
+    },
+    async ({ service }) => service.reserveExecution({
+      merchantId: input.merchantId,
+      sessionId: input.sessionId,
+      mandateId: input.mandateId,
+      executionAttemptId: `exec:${randomUUID()}`,
+      adapterId: adapter.adapterId,
+      operationKey: input.operationKey,
+      now: Date.now(),
+    }),
+  );
+
+  // The receipt holds the reservation snapshot; durable state may have moved on.
+  const current = await readCoreExecution(
+    input.merchantId,
+    input.sessionId,
+    input.mandateId,
+    reserved.execution.execution_attempt_id,
+  );
+  if (current.state !== 'pending') {
+    // Already resolved, or in doubt and awaiting reconciliation. Never dispatch again.
+    return { execution: current, events: [], replayed: true };
+  }
+
+  // Phase B — dispatch. No transaction is held across this call.
+  const outcome = await callAdapter(adapter, current, 'execute');
+
+  // Phase C — finalize under a compare-and-set on the open attempt.
+  return runCoreTransaction(
+    sql,
+    input.merchantId,
+    input.operationKey,
+    async ({ service }) => service.finalizeExecution({
+      merchantId: input.merchantId,
+      sessionId: input.sessionId,
+      mandateId: input.mandateId,
+      executionAttemptId: current.execution_attempt_id,
+      outcome,
+      operationKey: input.operationKey,
+      now: Date.now(),
+    }),
+  );
+}
+
+/**
+ * Resolve an in_doubt attempt by QUERYING the adapter with the same
+ * `execution_attempt_id`. Never dispatches new work.
+ */
+export async function reconcileCoreExecution(input: {
+  readonly merchantId: string;
+  readonly sessionId: string;
+  readonly mandateId: string;
+  readonly executionAttemptId: string;
+  readonly operationKey: string;
+  readonly adapter?: ExecutionAdapter;
+}): Promise<ExecutionOutcomeResult> {
+  const sql = openCommerceDatabase();
+  const adapter = input.adapter ?? mockExecutionAdapter;
+  const current = await readCoreExecution(
+    input.merchantId,
+    input.sessionId,
+    input.mandateId,
+    input.executionAttemptId,
+  );
+  if (current.state !== 'in_doubt') {
+    if (current.state === 'pending') {
+      throw new CoreHttpError(
+        409,
+        'EXECUTION_NOT_IN_DOUBT',
+        'Only an in_doubt attempt can be reconciled; this attempt is still pending',
+      );
+    }
+    // Already resolved: return the durable answer rather than re-querying.
+    return { execution: current, events: [], replayed: true };
+  }
+
+  const outcome = await callAdapter(adapter, current, 'reconcile');
+  return runCoreTransaction(
+    sql,
+    input.merchantId,
+    input.operationKey,
+    async ({ service }) => service.reconcileExecution({
+      merchantId: input.merchantId,
+      sessionId: input.sessionId,
+      mandateId: input.mandateId,
+      executionAttemptId: current.execution_attempt_id,
+      outcome,
+      operationKey: input.operationKey,
+      now: Date.now(),
+    }),
+  );
+}
+
 export async function readCoreQuote(merchantId: string, quoteId: string) {
   const quote = await new PostgresQuoteRepository(openCommerceDatabase()).getQuote(merchantId, quoteId);
   if (quote === null) throw new CoreHttpError(404, 'QUOTE_NOT_FOUND', 'Quote was not found');
@@ -183,6 +535,21 @@ export async function readCoreQuote(merchantId: string, quoteId: string) {
 export async function readCoreQuoteEvents(merchantId: string, quoteId: string) {
   await readCoreQuote(merchantId, quoteId);
   return new PostgresEventRepository(openCommerceDatabase()).listEvents(merchantId, quoteId);
+}
+
+export async function readCoreSession(merchantId: string, sessionId: string) {
+  const session = await new PostgresSessionRepository(openCommerceDatabase()).getSession(merchantId, sessionId);
+  if (session === null) throw new CoreHttpError(404, 'SESSION_NOT_FOUND', 'Session was not found');
+  return session;
+}
+
+export async function readCoreSessionTrace(merchantId: string, sessionId: string) {
+  const session = await readCoreSession(merchantId, sessionId);
+  const events = await new PostgresEventRepository(openCommerceDatabase()).listSessionEvents(merchantId, sessionId);
+  if (events.some((event) => event.session_id !== sessionId)) {
+    throw new CoreHttpError(500, 'SESSION_TRACE_CORRUPT', 'Session trace contains an event outside the requested Session');
+  }
+  return { session, events };
 }
 
 export async function readPublishedCoreContract(merchantId: string) {

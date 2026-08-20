@@ -19,6 +19,7 @@ import {
   CoreLocalContractRepository,
   CoreLocalEventRepository,
   CoreLocalQuoteRepository,
+  CoreLocalSessionRepository,
   CoreLocalRepositoryError,
   coreStorageKeys,
   type StorageLike,
@@ -188,6 +189,7 @@ describe('PR4 legacy-to-Core vertical integration', () => {
     const storage = new MemoryStorage();
     const contracts = new CoreLocalContractRepository(storage);
     const quotes = new CoreLocalQuoteRepository(storage);
+    const sessions = new CoreLocalSessionRepository(storage);
     const events = new CoreLocalEventRepository(storage);
     await contracts.putDraft(confirmed.merchant_id, confirmed);
     const published = await contracts.publish(confirmed.merchant_id, confirmed.contract_id);
@@ -198,6 +200,7 @@ describe('PR4 legacy-to-Core vertical integration', () => {
     const service = new OpenCommerceService({
       contracts,
       quotes,
+      sessions,
       events,
       eventId: (operationKey, ordinal, type) => `evt:${operationKey}:${ordinal}:${type}`,
     });

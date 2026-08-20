@@ -18,6 +18,9 @@ import {
   type QuoteStatus,
   type QuoteSummary,
   type RawInputs,
+  assertValidSession,
+  type CommerceSession,
+  type SessionRepository,
 } from '../../../packages/opencommerce-core/src/index';
 import {
   coreContractId,
@@ -51,6 +54,7 @@ export type CoreLocalRepositoryErrorCode =
   | 'QUOTE_INVALID'
   | 'QUOTE_IMMUTABLE'
   | 'QUOTE_TRANSITION_INVALID'
+  | 'SESSION_INVALID'
   | 'EVENT_INVALID'
   | 'EVENT_ID_CONFLICT'
   | 'CORE_CONTRACT_NOT_PUBLISHED';
@@ -82,6 +86,11 @@ type QuoteState = {
   readonly quotes: Readonly<Record<string, Quote>>;
 };
 
+type SessionState = {
+  readonly storage_version: 1;
+  readonly sessions: Readonly<Record<string, CommerceSession>>;
+};
+
 type StoredEvent = {
   readonly idempotency_key: string;
   readonly event: CommerceEvent;
@@ -105,6 +114,7 @@ type ReviewState = {
 
 const EMPTY_CONTRACTS: ContractState = { storage_version: 1, contracts: {} };
 const EMPTY_QUOTES: QuoteState = { storage_version: 1, quotes: {} };
+const EMPTY_SESSIONS: SessionState = { storage_version: 1, sessions: {} };
 const EMPTY_EVENTS: EventState = { storage_version: 1, events: [] };
 const EMPTY_REVIEWS: ReviewState = { storage_version: 1, reviews: {} };
 
@@ -115,6 +125,7 @@ function scope(merchantId: string): string {
 export const coreStorageKeys = {
   contracts: (merchantId: string) => `${CORE_STORAGE_PREFIX}:${scope(merchantId)}:contracts`,
   quotes: (merchantId: string) => `${CORE_STORAGE_PREFIX}:${scope(merchantId)}:quotes`,
+  sessions: (merchantId: string) => `${CORE_STORAGE_PREFIX}:${scope(merchantId)}:sessions`,
   events: (merchantId: string) => `${CORE_STORAGE_PREFIX}:${scope(merchantId)}:events`,
   reviews: (merchantId: string) => `${CORE_STORAGE_PREFIX}:${scope(merchantId)}:reviews`,
 };
@@ -176,6 +187,14 @@ function quoteState(storage: StorageLike, merchantId: string): QuoteState {
     throw new CoreLocalRepositoryError('STORAGE_CORRUPT', 'Core Quote storage has an invalid shape');
   }
   return state as QuoteState;
+}
+
+function sessionState(storage: StorageLike, merchantId: string): SessionState {
+  const state = readJson(storage, coreStorageKeys.sessions(merchantId), EMPTY_SESSIONS);
+  if (!isRecord(state) || state.storage_version !== 1 || !isRecord(state.sessions)) {
+    throw new CoreLocalRepositoryError('STORAGE_CORRUPT', 'Core Session storage has an invalid shape');
+  }
+  return state as SessionState;
 }
 
 function eventState(storage: StorageLike, merchantId: string): EventState {
@@ -255,6 +274,20 @@ export class CoreLocalContractRepository implements ContractRepository {
     return contract;
   }
 
+  async getExactContractVersion(
+    merchantId: MerchantId,
+    contractId: ContractId,
+    version: number,
+    contractHash: string,
+  ): Promise<CommerceContractV0 | null> {
+    const contract = await this.getContract(merchantId, contractId);
+    return contract !== null &&
+      contract.version === version &&
+      contract.contract_hash === contractHash
+      ? contract
+      : null;
+  }
+
   async putDraft(merchantId: MerchantId, contract: CommerceContractV0): Promise<void> {
     if (contract.merchant_id !== merchantId) {
       throw new CoreLocalRepositoryError('MERCHANT_SCOPE_MISMATCH', 'Cannot store another merchant’s contract');
@@ -308,6 +341,48 @@ export class CoreLocalContractRepository implements ContractRepository {
     };
     writeJson(this.storage, coreStorageKeys.contracts(merchantId), next);
     return published;
+  }
+}
+
+export class CoreLocalSessionRepository implements SessionRepository {
+  constructor(private readonly storage: StorageLike) {}
+
+  async getSession(merchantId: MerchantId, sessionId: string): Promise<CommerceSession | null> {
+    const candidate = sessionState(this.storage, merchantId).sessions[sessionId];
+    if (candidate === undefined) return null;
+    const session = assertValidSession(candidate);
+    if (session.merchant_id !== merchantId) {
+      throw new CoreLocalRepositoryError('MERCHANT_SCOPE_MISMATCH', 'Stored Session crossed merchant scope');
+    }
+    return session;
+  }
+
+  async createSession(merchantId: MerchantId, session: CommerceSession): Promise<void> {
+    const candidate = assertValidSession(session);
+    if (candidate.merchant_id !== merchantId || candidate.state !== 'resolving') {
+      throw new CoreLocalRepositoryError('SESSION_INVALID', 'Session must start resolving under the acting merchant');
+    }
+    const state = sessionState(this.storage, merchantId);
+    if (state.sessions[candidate.session_id] !== undefined) {
+      throw new CoreLocalRepositoryError('SESSION_INVALID', 'Session id is already stored');
+    }
+    writeJson(this.storage, coreStorageKeys.sessions(merchantId), {
+      storage_version: 1,
+      sessions: { ...state.sessions, [candidate.session_id]: candidate },
+    } satisfies SessionState);
+  }
+
+  async completeSession(merchantId: MerchantId, session: CommerceSession): Promise<void> {
+    const candidate = assertValidSession(session);
+    const state = sessionState(this.storage, merchantId);
+    const previous = state.sessions[candidate.session_id];
+    if (previous === undefined || previous.state !== 'resolving' || candidate.state === 'resolving') {
+      throw new CoreLocalRepositoryError('SESSION_INVALID', 'Invalid Session transition');
+    }
+    writeJson(this.storage, coreStorageKeys.sessions(merchantId), {
+      storage_version: 1,
+      sessions: { ...state.sessions, [candidate.session_id]: candidate },
+    } satisfies SessionState);
   }
 }
 
@@ -464,6 +539,12 @@ export class CoreLocalEventRepository implements EventRepository {
       .map((entry) => assertEvent(entry.event, merchantId))
       .filter((event) => quoteId === undefined || event.quote_id === quoteId);
   }
+
+  async listSessionEvents(merchantId: MerchantId, sessionId: string): Promise<readonly CommerceEvent[]> {
+    return eventState(this.storage, merchantId).events
+      .map((entry) => assertEvent(entry.event, merchantId))
+      .filter((event) => event.session_id === sessionId);
+  }
 }
 
 function reviewKey(version: number, flowKey: string): string {
@@ -525,6 +606,7 @@ export function browserCoreRepositories(storage: StorageLike = browserStorage())
   return {
     contracts: new CoreLocalContractRepository(storage),
     quotes: new CoreLocalQuoteRepository(storage),
+    sessions: new CoreLocalSessionRepository(storage),
     events: new CoreLocalEventRepository(storage),
   };
 }

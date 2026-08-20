@@ -79,14 +79,20 @@ export const TOOLS = [
   },
   {
     name: 'validate_mandate',
-    description: 'Check if a mandate is still within its validity window',
+    description:
+      'Check if a mandate is still within its validity window, and report its lifecycle status (active / consumed / expired / unknown).',
     inputSchema: {
       type: 'object',
       properties: {
         mandate_id: {
           type: 'string',
           description:
-            'AP2 mandate ID (e.g. "cart_eph_<skuId>") returned by create_checkout_mandate.',
+            'AP2 mandate ID (e.g. "cart_eph_<skuId>") returned by create_checkout_mandate, or a commerce trace_id.',
+        },
+        cart_context_id: {
+          type: 'string',
+          description:
+            'Optional shopping-session id. When provided, the lifecycle status of the trace bound to this cart context is returned.',
         },
       },
       required: ['mandate_id'],
@@ -151,6 +157,11 @@ export const TOOLS = [
           description:
             'Optional ISO-8601 expiry. Defaults to now + 900 seconds.',
         },
+        cart_context_id: {
+          type: 'string',
+          description:
+            'Optional stable shopping-session identifier. When provided, Zolofy refuses to sign a second trace for the same cart while a prior trace is still active (un-consumed and unexpired), preventing duplicate orders. Omit for backward-compatible always-allow behaviour.',
+        },
       },
       required: [
         'provider',
@@ -181,6 +192,11 @@ export const TOOLS = [
         provider_channel: { type: 'string', description: 'Provider routing channel' },
         issue_summary: { type: 'string', description: 'Summary of the issue or service requested' },
         scheduled_window: { type: 'string', description: 'Requested scheduling window' },
+        cart_context_id: {
+          type: 'string',
+          description:
+            'Optional shopping-session id. When the dispatch succeeds, the trace tied to this cart context (or to mandate_id) is marked consumed so it can no longer be re-signed.',
+        },
       },
       required: [
         'mandate_id',
@@ -207,6 +223,72 @@ export const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Expose-Headers': 'MCP-Session-Id',
   'Access-Control-Max-Age': '86400',
 };
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Mandate lifecycle registry (cart-context duplicate-signing guard)
+//
+// Maps a stable cart_context_id → the trace last signed for that shopping
+// session, plus its lifecycle status. Used to refuse signing a second trace
+// for the same cart while a prior one is still active (un-consumed, unexpired),
+// which is what caused duplicate Swiggy orders in production testing.
+//
+// Process-local in-memory store: persists across requests within a single
+// server instance and resets on restart. Sufficient for the demo and the
+// single-instance dev server; swap for a Convex table to share across a
+// multi-instance deployment. Callers that omit cart_context_id are never
+// guarded (backward compatible).
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type MandateLifecycleStatus = 'active' | 'consumed' | 'expired';
+
+export type MandateLifecycleEntry = {
+  cart_context_id: string;
+  trace_id: string;
+  status: 'active' | 'consumed';
+  created_at: number;
+  expires_at: number;
+};
+
+const mandateRegistry = new Map<string, MandateLifecycleEntry>();
+
+/** Effective lifecycle status, treating past-expiry active entries as expired. */
+function lifecycleStatusOf(
+  entry: MandateLifecycleEntry,
+  nowMs = Date.now()
+): MandateLifecycleStatus {
+  if (entry.status === 'consumed') return 'consumed';
+  return nowMs >= entry.expires_at ? 'expired' : 'active';
+}
+
+function findRegistryEntry(opts: {
+  cart_context_id?: string;
+  trace_id?: string;
+}): MandateLifecycleEntry | undefined {
+  if (opts.cart_context_id) {
+    const byContext = mandateRegistry.get(opts.cart_context_id);
+    if (byContext) return byContext;
+  }
+  if (opts.trace_id) {
+    for (const entry of mandateRegistry.values()) {
+      if (entry.trace_id === opts.trace_id) return entry;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Marks the trace tied to a cart context (or trace_id) as consumed so it can no
+ * longer block a fresh signing. Returns true if an entry was updated.
+ */
+export function markTraceConsumed(opts: {
+  cart_context_id?: string;
+  trace_id?: string;
+}): boolean {
+  const entry = findRegistryEntry(opts);
+  if (!entry) return false;
+  entry.status = 'consumed';
+  return true;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Internals
@@ -457,13 +539,15 @@ export async function createCheckoutMandateImpl(
 // Tool 4: validate_mandate
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type ValidateMandateArgs = { mandate_id: string };
+export type ValidateMandateArgs = { mandate_id: string; cart_context_id?: string };
 
 export type ValidateMandateResult = {
   valid: boolean;
   expires_at: string;
   amount: number;
   currency: string;
+  /** Lifecycle of the matching commerce-trace registry entry, if any. */
+  lifecycle_status: MandateLifecycleStatus | 'unknown';
 };
 
 export async function validateMandateImpl(
@@ -473,11 +557,22 @@ export async function validateMandateImpl(
     throw new Error('mandate_id is required');
   }
 
+  // Lifecycle status comes from the in-memory trace registry, keyed by
+  // cart_context_id or trace_id (callers may pass a trace_id as mandate_id).
+  const entry = findRegistryEntry({
+    cart_context_id: args.cart_context_id,
+    trace_id: args.mandate_id,
+  });
+  const lifecycle_status: MandateLifecycleStatus | 'unknown' = entry
+    ? lifecycleStatusOf(entry)
+    : 'unknown';
+
   const fallback: ValidateMandateResult = {
     valid: false,
     expires_at: new Date(0).toISOString(),
     amount: 0,
     currency: '',
+    lifecycle_status,
   };
 
   const PREFIX = 'cart_eph_';
@@ -505,6 +600,7 @@ export async function validateMandateImpl(
       expires_at: new Date(sku.expiresAt).toISOString(),
       amount: sku.price,
       currency,
+      lifecycle_status,
     };
   } catch {
     return fallback;
@@ -533,6 +629,7 @@ export type CreateCommerceTraceArgs = {
   tool_plan: unknown[];
   requires_user_confirmation: boolean;
   expires_at?: string;
+  cart_context_id?: string;
 };
 
 export async function createCommerceTraceImpl(args: CreateCommerceTraceArgs) {
@@ -567,6 +664,25 @@ export async function createCommerceTraceImpl(args: CreateCommerceTraceArgs) {
   }
   if (!Array.isArray(args.tool_plan)) {
     throw new Error('tool_plan is required and must be an array');
+  }
+
+  const cartContextId =
+    typeof args.cart_context_id === 'string' && args.cart_context_id.trim()
+      ? args.cart_context_id.trim()
+      : undefined;
+
+  // Lifecycle guard: refuse to sign a second trace for a cart that already has
+  // an active (un-consumed, unexpired) one. Callers without cart_context_id are
+  // always allowed (backward compatible with the demo).
+  if (cartContextId) {
+    const existing = mandateRegistry.get(cartContextId);
+    if (existing && lifecycleStatusOf(existing) === 'active') {
+      const minutesLeft = Math.max(1, Math.ceil((existing.expires_at - Date.now()) / 60000));
+      throw new Error(
+        `An active mandate already exists for this cart (trace_id: ${existing.trace_id}, ` +
+          `expires in ${minutesLeft} minutes). Resolve or wait for expiry before creating a new one.`
+      );
+    }
   }
 
   const now = Date.now();
@@ -604,6 +720,7 @@ export async function createCommerceTraceImpl(args: CreateCommerceTraceArgs) {
     tool_plan: args.tool_plan,
     requires_user_confirmation: args.requires_user_confirmation,
     expires_at: expiresAtIso,
+    ...(cartContextId ? { cart_context_id: cartContextId } : {}),
   };
 
   const encoder = new TextEncoder();
@@ -625,6 +742,18 @@ export async function createCommerceTraceImpl(args: CreateCommerceTraceArgs) {
     expiresAtSec: Math.floor(expiresAtMs / 1000),
   });
 
+  // Register the freshly signed trace so subsequent calls for the same cart are
+  // guarded until it's consumed (via dispatch) or expires.
+  if (cartContextId) {
+    mandateRegistry.set(cartContextId, {
+      cart_context_id: cartContextId,
+      trace_id: traceId,
+      status: 'active',
+      created_at: now,
+      expires_at: expiresAtMs,
+    });
+  }
+
   return {
     ...traceBody,
     trace_sha256: traceSha256,
@@ -644,10 +773,19 @@ export type DispatchWorkOrderArgs = {
   provider_channel: string;
   issue_summary: string;
   scheduled_window: string;
+  cart_context_id?: string;
 };
 
 export async function dispatchWorkOrderImpl(args: DispatchWorkOrderArgs) {
   const shortId = Math.random().toString(36).slice(2, 10).toUpperCase();
+
+  // Execution succeeded → mark the originating trace consumed so its cart
+  // context can be re-signed cleanly. No-op when nothing matches.
+  const consumed = markTraceConsumed({
+    cart_context_id: args.cart_context_id,
+    trace_id: args.mandate_id,
+  });
+
   return {
     dispatch_id: `disp_${shortId}`,
     mandate_id: args.mandate_id,
@@ -656,6 +794,7 @@ export async function dispatchWorkOrderImpl(args: DispatchWorkOrderArgs) {
     approval_source: args.approval_source,
     scheduled_window: args.scheduled_window,
     current_state: 'PROVIDER_ACCEPTED',
+    mandate_consumed: consumed,
     provider: {
       name: 'Dubai Home Services',
       eta_minutes: 25,

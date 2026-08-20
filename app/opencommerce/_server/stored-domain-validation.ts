@@ -2,6 +2,9 @@ import {
   canonicalize,
   createEvent,
   createQuote,
+  assertValidSession,
+  assertValidMandateRecord,
+  assertValidExecutionAttempt,
   isEventType,
   isMoney,
   isSupportedCurrency,
@@ -11,6 +14,9 @@ import {
   type EventPayload,
   type Quote,
   type QuoteStatus,
+  type CommerceSession,
+  type MandateRecord,
+  type ExecutionAttempt,
 } from '../../../packages/opencommerce-core/src/index';
 
 export class StoredDomainError extends Error {
@@ -203,9 +209,15 @@ export function loadStoredEvent(candidate: unknown, merchantId: string): Commerc
   const rebuilt = createEvent({
     eventId: nonEmptyString(event.event_id, 'event_id'),
     merchantId,
+    ...(event.session_id === undefined
+      ? {}
+      : { sessionId: nonEmptyString(event.session_id, 'session_id') }),
     ...(event.quote_id === undefined
       ? {}
       : { quoteId: nonEmptyString(event.quote_id, 'quote_id') }),
+    ...(event.mandate_id === undefined
+      ? {}
+      : { mandateId: nonEmptyString(event.mandate_id, 'mandate_id') }),
     type: event.type,
     payload,
     now: occurredAt,
@@ -215,6 +227,42 @@ export function loadStoredEvent(candidate: unknown, merchantId: string): Commerc
     throw new StoredDomainError('MALFORMED_STORED_EVENT', 'Stored Event differs from its validated reconstruction');
   }
   return rebuilt;
+}
+
+export function loadStoredSession(candidate: unknown, merchantId: string): CommerceSession {
+  const session = assertValidSession(candidate);
+  if (session.merchant_id !== merchantId) {
+    throw new StoredDomainError('MERCHANT_SCOPE_MISMATCH', 'Stored Session crossed merchant scope');
+  }
+  if (canonical(session) !== canonical(candidate)) {
+    throw new StoredDomainError('MALFORMED_STORED_SESSION', 'Stored Session differs from its validated reconstruction');
+  }
+  return session;
+}
+
+export function loadStoredMandate(candidate: unknown, merchantId: string): MandateRecord {
+  const mandate = assertValidMandateRecord(candidate);
+  if (mandate.body.merchant_id !== merchantId) {
+    throw new StoredDomainError('MERCHANT_SCOPE_MISMATCH', 'Stored Mandate crossed merchant scope');
+  }
+  if (canonical(mandate) !== canonical(candidate)) {
+    throw new StoredDomainError('MALFORMED_STORED_MANDATE', 'Stored Mandate differs from its validated reconstruction');
+  }
+  return mandate;
+}
+
+export function loadStoredExecution(candidate: unknown, merchantId: string): ExecutionAttempt {
+  const execution = assertValidExecutionAttempt(candidate);
+  if (execution.merchant_id !== merchantId) {
+    throw new StoredDomainError('MERCHANT_SCOPE_MISMATCH', 'Stored ExecutionAttempt crossed merchant scope');
+  }
+  if (canonical(execution) !== canonical(candidate)) {
+    throw new StoredDomainError(
+      'MALFORMED_STORED_EXECUTION',
+      'Stored ExecutionAttempt differs from its validated reconstruction',
+    );
+  }
+  return execution;
 }
 
 export function quoteWithoutStatus(quote: Quote): string {

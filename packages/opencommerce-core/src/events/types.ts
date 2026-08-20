@@ -15,7 +15,16 @@ export type EventType =
   | 'merchant_review_requested'
   | 'quote_edited'
   | 'quote_approved'
-  | 'quote_rejected';
+  | 'quote_rejected'
+  | 'mandate_issued'
+  | 'mandate_consumed'
+  | 'mandate_expired'
+  | 'mandate_revoked'
+  | 'execution_requested'
+  | 'execution_succeeded'
+  | 'execution_failed'
+  | 'execution_in_doubt'
+  | 'execution_recovered';
 
 export const EVENT_TYPES: readonly EventType[] = Object.freeze([
   'intent_received',
@@ -27,6 +36,15 @@ export const EVENT_TYPES: readonly EventType[] = Object.freeze([
   'quote_edited',
   'quote_approved',
   'quote_rejected',
+  'mandate_issued',
+  'mandate_consumed',
+  'mandate_expired',
+  'mandate_revoked',
+  'execution_requested',
+  'execution_succeeded',
+  'execution_failed',
+  'execution_in_doubt',
+  'execution_recovered',
 ]);
 
 export function isEventType(value: unknown): value is EventType {
@@ -38,8 +56,12 @@ export type EventPayload = Readonly<Record<string, unknown>>;
 export type CommerceEvent = {
   readonly event_id: string;
   readonly merchant_id: string;
+  /** Optional correlation to a durable Commerce Session. */
+  readonly session_id?: string;
   /** Present once a quote exists; absent for pre-quote events. */
   readonly quote_id?: string;
+  /** Present for Mandate lifecycle events. */
+  readonly mandate_id?: string;
   readonly type: EventType;
   readonly payload: EventPayload;
   readonly occurred_at: string;

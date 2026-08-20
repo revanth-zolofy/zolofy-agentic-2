@@ -10,9 +10,10 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: 'Zolofy - Agentic Commerce',
-  description: 'UCP-compliant agentic commerce interface',
-  icons: { icon: '/z_icon.png' },
+  title: 'Zolofy — turn customer enquiries into merchant-approved offers',
+  description:
+    'Zolofy understands complex customer requirements, applies merchant-approved pricing and rules, and helps turn enquiries into sales.',
+  icons: { icon: '/Z_ICON.png' },
 };
 
 export default function RootLayout({

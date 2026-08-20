@@ -8,6 +8,7 @@
 import type { CommerceEvent } from '../events/types.ts';
 import type { MerchantId } from './contract-repository.ts';
 import type { QuoteId } from './quote-repository.ts';
+import type { SessionId } from './session-repository.ts';
 
 export type AppendResult = {
   /** False when the key was already used — the call was a no-op. */
@@ -29,4 +30,7 @@ export interface EventRepository {
 
   /** Events for one merchant, oldest first; optionally scoped to a quote. */
   listEvents(merchantId: MerchantId, quoteId?: QuoteId): Promise<readonly CommerceEvent[]>;
+
+  /** Events for one durable Session, oldest first. */
+  listSessionEvents(merchantId: MerchantId, sessionId: SessionId): Promise<readonly CommerceEvent[]>;
 }
