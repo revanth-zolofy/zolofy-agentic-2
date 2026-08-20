@@ -13,6 +13,7 @@ import {
   type IssueMandateResult,
   type MandateLifecycleResult,
   type MandateRecord,
+  type QuoteOperationResult,
   type Quote,
   type CommerceEvent,
   type RawInputs,
@@ -317,6 +318,86 @@ export async function issueCoreMandate(input: {
       operationKey: input.operationKey,
       now: Date.now(),
     }),
+  );
+}
+
+/**
+ * Merchant approval of a resolved Quote.
+ *
+ * This is one half of a two-party gate and nothing more. Approval says the
+ * merchant stands behind these exact commercial terms; it does not say anyone
+ * agreed to transact them. Accordingly this path issues no Mandate, accepts
+ * nothing on the buyer's behalf, and leaves any buyer authorization grant
+ * exactly as it found it.
+ *
+ * Distinct from the legacy administrator Mandate route, which approves and
+ * mandates in one step. That route is unchanged and remains available; this
+ * one exists so the buyer path can be reached without it.
+ */
+export async function approveCoreQuote(input: {
+  readonly merchantId: string;
+  readonly quoteId: string;
+  readonly operationKey: string;
+}): Promise<QuoteOperationResult> {
+  return runDurableCoreTransaction<QuoteOperationResult>(
+    openCommerceDatabase(),
+    input.merchantId,
+    input.operationKey,
+    {
+      operationType: 'approve_quote',
+      requestFingerprint: operationFingerprint({
+        merchant_id: input.merchantId,
+        quote_id: input.quoteId,
+      }),
+      resultType: 'approve_quote_result',
+      resultReference: (result) => result.quote.quote_id,
+    },
+    async ({ quotes, sessions, service }) => {
+      // Merchant-scoped read: a Quote belonging to another merchant is simply
+      // not found, rather than reported as forbidden.
+      const quote = await quotes.getQuote(input.merchantId, input.quoteId);
+      if (quote === null) {
+        throw new CoreHttpError(404, 'QUOTE_NOT_FOUND', 'Quote was not found');
+      }
+
+      // Approval is exactly one transition. A draft Quote is technically
+      // transitionable to issued by Core, but it has not been through
+      // resolution review and must not be approved here.
+      if (quote.status !== 'needs_merchant_review') {
+        throw new CoreHttpError(
+          409,
+          'QUOTE_NOT_AWAITING_REVIEW',
+          `Only a Quote awaiting merchant review can be approved; this Quote is ${quote.status}`,
+          { quote_status: quote.status },
+        );
+      }
+
+      const now = Date.now();
+      // Expiry is derived at read time, never stored, so a lapsed Quote still
+      // carries a needs_merchant_review status and must be refused explicitly.
+      if (now >= Date.parse(quote.expires_at)) {
+        throw new CoreHttpError(
+          409,
+          'QUOTE_EXPIRED',
+          'This Quote has expired and can no longer be approved; re-resolution is required',
+          { expires_at: quote.expires_at },
+        );
+      }
+
+      // Correlate onto the Session timeline so the trace stays whole.
+      const session = await sessions.getSessionByQuote(input.merchantId, input.quoteId);
+
+      // issueQuote re-verifies the published Contract, the exact contract hash
+      // and that the total still equals the sum of its line items before it
+      // grants any authority.
+      return service.issueQuote({
+        merchantId: input.merchantId,
+        quoteId: input.quoteId,
+        ...(session === null ? {} : { sessionId: session.session_id }),
+        operationKey: input.operationKey,
+        now,
+      });
+    },
   );
 }
 

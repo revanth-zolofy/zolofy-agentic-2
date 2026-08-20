@@ -696,6 +696,24 @@ export class PostgresSessionRepository implements SessionRepository {
   }
 
   /**
+   * The Session a Quote belongs to, if any. Used to correlate merchant-side
+   * Quote operations onto the Session timeline, so a trace stays complete.
+   *
+   * A Quote links to at most one Session — enforced by the partial unique
+   * index on (merchant_id, quote_id) in migration 0003.
+   */
+  async getSessionByQuote(merchantId: MerchantId, quoteId: QuoteId): Promise<CommerceSession | null> {
+    const rows = await this.sql<SessionRow[]>`
+      SELECT merchant_id, session_id, contract_id, contract_version, contract_hash,
+             intent_snapshot, input_snapshot, quote_id, state, created_at, updated_at, document
+      FROM opencommerce_sessions
+      WHERE merchant_id = ${merchantId} AND quote_id = ${quoteId}
+      LIMIT 1
+    `;
+    return rows[0] === undefined ? null : sessionFromRow(rows[0], merchantId);
+  }
+
+  /**
    * Arm the Session with a buyer authorization grant, bound to the exact Quote
    * the Session resolved to. Only the digest is written — the secret never
    * reaches this layer's storage.

@@ -1,12 +1,9 @@
 /**
- * Durable buyer-authorization path, exercised through the real HTTP route
- * handlers against a real PostgreSQL database.
+ * Durable buyer-authorization path, exercised end-to-end through the real HTTP
+ * route handlers against a real PostgreSQL database.
  *
- * NOTE ON THE MERCHANT APPROVAL STEP: there is no merchant quote-approval
- * route yet, so these tests move a Quote to `issued` through the application
- * service directly. That is a gap in the product surface, not in the tests —
- * the buyer path is unreachable end-to-end through HTTP until that route
- * exists.
+ * The whole two-party gate is reachable over HTTP: the merchant approves the
+ * Quote, then the buyer authorizes it, and only then does a Mandate exist.
  */
 
 import assert from 'node:assert/strict';
@@ -16,13 +13,13 @@ import { after, before, beforeEach, describe, it } from 'node:test';
 import { POST as publishRoute } from '../../api/opencommerce/core/merchants/[merchantId]/contracts/publish/route';
 import { POST as createSessionRoute } from '../../api/opencommerce/core/merchants/[merchantId]/sessions/route';
 import { GET as getSessionTraceRoute } from '../../api/opencommerce/core/merchants/[merchantId]/sessions/[sessionId]/trace/route';
+import { POST as approveQuoteRoute } from '../../api/opencommerce/core/merchants/[merchantId]/quotes/[quoteId]/approve/route';
 import { POST as authorizeRoute } from '../../api/opencommerce/core/merchants/[merchantId]/sessions/[sessionId]/authorize/route';
 import { POST as issueMandateRoute } from '../../api/opencommerce/core/merchants/[merchantId]/sessions/[sessionId]/mandates/route';
 import { POST as validateMandateRoute } from '../../api/opencommerce/core/merchants/[merchantId]/sessions/[sessionId]/mandates/[mandateId]/validate/route';
 import type { CommerceContract, FieldProvenance } from '../_lib/types';
 import { createOpenCommerceDatabase } from './database';
 import { applyOpenCommerceMigrations } from './migrations';
-import { runCoreTransaction } from './unit-of-work';
 
 const databaseUrl = process.env.OPENCOMMERCE_TEST_DATABASE_URL;
 const adminPassword = process.env.OC_CORE_ADMIN_PASSWORD;
@@ -138,19 +135,38 @@ async function createSession(operationKey = 'session:auth:1', nights = 2): Promi
   return await response.json() as SessionBody;
 }
 
-/**
- * Merchant approval. Performed through the service because no HTTP route
- * exposes it yet.
- */
-async function approveQuote(quoteId: string, sessionId: string) {
-  return runCoreTransaction(sql, MERCHANT, `approve:${quoteId}`, async ({ service }) =>
-    service.issueQuote({
-      merchantId: MERCHANT,
-      quoteId,
-      sessionId,
-      operationKey: `approve:${quoteId}`,
-      now: Date.now(),
-    }));
+/** Merchant approval, through the real admin-gated route. */
+function approveRequest(quoteId: string, operationKey = `approve:${quoteId}`, authorization: string | null = null) {
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    'idempotency-key': operationKey,
+  };
+  if (authorization !== null) headers.authorization = authorization;
+  return new Request(`http://test/api/opencommerce/core/merchants/${MERCHANT}/quotes/${quoteId}/approve`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({}),
+  });
+}
+
+async function approveQuoteAs(
+  merchantId: string,
+  quoteId: string,
+  operationKey?: string,
+  // null means "send no Authorization header at all". A default parameter only
+  // applies to undefined, so null passes through unchanged.
+  authorization: string | null = `Bearer ${adminPassword}`,
+) {
+  return approveQuoteRoute(
+    approveRequest(quoteId, operationKey, authorization),
+    { params: Promise.resolve({ merchantId, quoteId }) },
+  );
+}
+
+async function approveQuote(quoteId: string) {
+  const response = await approveQuoteAs(MERCHANT, quoteId);
+  assert.equal(response.status, 200);
+  return response;
 }
 
 function authorizeRequest(
@@ -213,7 +229,7 @@ async function authorizableSession(operationKey = 'session:auth:ready') {
   const quoteId = session.session.quote_id;
   assert.ok(quoteId !== undefined, 'session should resolve to a Quote');
   assert.ok(session.authorization_grant !== undefined, 'session should mint a grant');
-  await approveQuote(quoteId, session.session.session_id);
+  await approveQuote(quoteId);
   return { session, quoteId, grant: session.authorization_grant };
 }
 
@@ -279,6 +295,228 @@ describe('buyer authorization grant issuance', () => {
     assert.equal(replay.authorization_grant, undefined);
     assert.equal(replay.session.session_id, first.session.session_id);
     assert.equal(replay.authorization?.quote_id, first.authorization?.quote_id);
+  });
+});
+
+describe('merchant Quote approval', () => {
+  it('approves a reviewed Quote and records quote_approved on the Session timeline', async () => {
+    await publish();
+    const session = await createSession();
+    const quoteId = session.session.quote_id;
+    assert.ok(quoteId !== undefined);
+
+    const response = await approveQuoteAs(MERCHANT, quoteId);
+    assert.equal(response.status, 200);
+    const body = await response.json() as {
+      quote: { status: string; quote_id: string };
+      event: { type: string; quote_id: string; session_id?: string };
+      replayed: boolean;
+    };
+
+    assert.equal(body.quote.status, 'issued');
+    assert.equal(body.quote.quote_id, quoteId);
+    assert.equal(body.replayed, false);
+    assert.equal(body.event.type, 'quote_approved');
+    assert.equal(body.event.quote_id, quoteId);
+    assert.equal(body.event.session_id, session.session.session_id, 'approval must correlate to the Session');
+
+    const stored = await sql<{ status: string }[]>`
+      SELECT status FROM opencommerce_quotes WHERE merchant_id = ${MERCHANT} AND quote_id = ${quoteId}
+    `;
+    assert.equal(stored[0]?.status, 'issued');
+  });
+
+  it('creates no Mandate and accepts nothing for the buyer', async () => {
+    await publish();
+    const session = await createSession();
+    const quoteId = session.session.quote_id;
+    assert.ok(quoteId !== undefined);
+    await approveQuote(quoteId);
+
+    const mandates = await sql<{ count: number }[]>`
+      SELECT count(*)::integer AS count FROM opencommerce_mandates WHERE merchant_id = ${MERCHANT}
+    `;
+    assert.equal(mandates[0]?.count, 0, 'approval alone must never create transaction authority');
+
+    const accepted = await sql<{ count: number }[]>`
+      SELECT count(*)::integer AS count FROM opencommerce_events
+      WHERE merchant_id = ${MERCHANT} AND type = 'quote_accepted'
+    `;
+    assert.equal(accepted[0]?.count, 0, 'approval must never accept for the buyer');
+  });
+
+  it('leaves the buyer authorization grant untouched and still usable', async () => {
+    await publish();
+    const session = await createSession();
+    const quoteId = session.session.quote_id;
+    assert.ok(quoteId !== undefined);
+
+    const before = await authorizationRow(session.session.session_id);
+    await approveQuote(quoteId);
+    const afterApproval = await authorizationRow(session.session.session_id);
+
+    assert.equal(afterApproval.authorization_grant_digest, before.authorization_grant_digest);
+    assert.deepEqual(afterApproval.authorization_grant_expires_at, before.authorization_grant_expires_at);
+    assert.equal(afterApproval.authorization_quote_id, before.authorization_quote_id);
+    assert.equal(afterApproval.authorized_at, null);
+
+    // And the grant still works afterwards, which is the whole point.
+    const authorized = await authorize(session.session.session_id, session.authorization_grant ?? null, quoteId);
+    assert.equal(authorized.status, 200);
+  });
+
+  it('requires administrator authorization', async () => {
+    await publish();
+    const session = await createSession();
+    const quoteId = session.session.quote_id;
+    assert.ok(quoteId !== undefined);
+
+    const anonymous = await approveQuoteAs(MERCHANT, quoteId, 'approve:anon', null);
+    assert.equal(anonymous.status, 401);
+
+    // A buyer grant is not merchant authority.
+    const asBuyer = await approveQuoteAs(MERCHANT, quoteId, 'approve:buyer', `Grant ${session.authorization_grant}`);
+    assert.equal(asBuyer.status, 401);
+
+    const stored = await sql<{ status: string }[]>`
+      SELECT status FROM opencommerce_quotes WHERE merchant_id = ${MERCHANT} AND quote_id = ${quoteId}
+    `;
+    assert.equal(stored[0]?.status, 'needs_merchant_review');
+  });
+
+  it('does not approve a Quote belonging to another merchant', async () => {
+    await publish();
+    const session = await createSession();
+    const quoteId = session.session.quote_id;
+    assert.ok(quoteId !== undefined);
+
+    const response = await approveQuoteAs('someone-else', quoteId, 'approve:wrong-merchant');
+    assert.equal(response.status, 404);
+    assert.equal(await errorCode(response), 'QUOTE_NOT_FOUND');
+
+    const stored = await sql<{ status: string }[]>`
+      SELECT status FROM opencommerce_quotes WHERE merchant_id = ${MERCHANT} AND quote_id = ${quoteId}
+    `;
+    assert.equal(stored[0]?.status, 'needs_merchant_review');
+  });
+
+  it('refuses a Quote that is not awaiting merchant review', async () => {
+    await publish();
+    const session = await createSession();
+    const quoteId = session.session.quote_id;
+    assert.ok(quoteId !== undefined);
+    await approveQuote(quoteId);
+
+    const again = await approveQuoteAs(MERCHANT, quoteId, 'approve:already-issued');
+    assert.equal(again.status, 409);
+    assert.equal(await errorCode(again), 'QUOTE_NOT_AWAITING_REVIEW');
+  });
+
+  it('refuses an expired Quote', async () => {
+    await publish();
+    const session = await createSession();
+    const quoteId = session.session.quote_id;
+    assert.ok(quoteId !== undefined);
+
+    // Quote expiry is derived from expires_at at read time, so a lapsed Quote
+    // still carries needs_merchant_review in storage. Simulating that lapse
+    // means moving both the column and the stored document, which a trigger
+    // and a CHECK keep in agreement; the trigger is disabled for exactly this
+    // write and restored immediately.
+    // The whole Quote is aged into the past rather than only its expiry: a
+    // CHECK requires expires_at > created_at, so moving expiry alone would be
+    // an impossible row rather than an expired one.
+    const created = new Date(Date.now() - 7_200_000).toISOString();
+    const lapsed = new Date(Date.now() - 3_600_000).toISOString();
+    await sql`ALTER TABLE opencommerce_quotes DISABLE TRIGGER opencommerce_quotes_guard_update`;
+    await sql`
+      UPDATE opencommerce_quotes
+      SET created_at = ${created},
+          expires_at = ${lapsed},
+          document = jsonb_set(
+            jsonb_set(document, '{created_at}', to_jsonb(${created}::text)),
+            '{expires_at}', to_jsonb(${lapsed}::text)
+          )
+      WHERE merchant_id = ${MERCHANT} AND quote_id = ${quoteId}
+    `;
+    await sql`ALTER TABLE opencommerce_quotes ENABLE TRIGGER opencommerce_quotes_guard_update`;
+
+    const response = await approveQuoteAs(MERCHANT, quoteId, 'approve:expired');
+    assert.equal(response.status, 409);
+    assert.equal(await errorCode(response), 'QUOTE_EXPIRED');
+
+    const stored = await sql<{ status: string }[]>`
+      SELECT status FROM opencommerce_quotes WHERE merchant_id = ${MERCHANT} AND quote_id = ${quoteId}
+    `;
+    assert.equal(stored[0]?.status, 'needs_merchant_review');
+  });
+
+  it('refuses approval once the Contract has moved underneath the Quote', async () => {
+    await publish();
+    const session = await createSession();
+    const quoteId = session.session.quote_id;
+    assert.ok(quoteId !== undefined);
+
+    await publish(32, 168.5);
+
+    const response = await approveQuoteAs(MERCHANT, quoteId, 'approve:stale-contract');
+    assert.equal(response.status, 409);
+    assert.equal(await errorCode(response), 'CONTRACT_CHANGED');
+
+    const stored = await sql<{ status: string }[]>`
+      SELECT status FROM opencommerce_quotes WHERE merchant_id = ${MERCHANT} AND quote_id = ${quoteId}
+    `;
+    assert.equal(stored[0]?.status, 'needs_merchant_review');
+  });
+
+  it('replays a repeated approval durably without approving twice', async () => {
+    await publish();
+    const session = await createSession();
+    const quoteId = session.session.quote_id;
+    assert.ok(quoteId !== undefined);
+
+    const first = await approveQuoteAs(MERCHANT, quoteId, 'approve:replay');
+    const replay = await approveQuoteAs(MERCHANT, quoteId, 'approve:replay');
+    assert.equal(first.status, 200);
+    assert.equal(replay.status, 200);
+    assert.deepEqual(await replay.json(), await first.json());
+
+    const approvals = await sql<{ count: number }[]>`
+      SELECT count(*)::integer AS count FROM opencommerce_events
+      WHERE merchant_id = ${MERCHANT} AND type = 'quote_approved'
+    `;
+    assert.equal(approvals[0]?.count, 1);
+  });
+
+  it('rejects a request body and a missing Idempotency-Key', async () => {
+    await publish();
+    const session = await createSession();
+    const quoteId = session.session.quote_id;
+    assert.ok(quoteId !== undefined);
+
+    const withBody = await approveQuoteRoute(
+      new Request('http://test/approve', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${adminPassword}`,
+          'content-type': 'application/json',
+          'idempotency-key': 'approve:body',
+        },
+        body: JSON.stringify({ status: 'issued' }),
+      }),
+      { params: Promise.resolve({ merchantId: MERCHANT, quoteId }) },
+    );
+    assert.equal(withBody.status, 400);
+
+    const noKey = await approveQuoteRoute(
+      new Request('http://test/approve', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${adminPassword}`, 'content-type': 'application/json' },
+        body: JSON.stringify({}),
+      }),
+      { params: Promise.resolve({ merchantId: MERCHANT, quoteId }) },
+    );
+    assert.equal(noKey.status, 400);
   });
 });
 

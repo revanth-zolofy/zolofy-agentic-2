@@ -169,6 +169,7 @@ const EXPLICIT_STATUS: Readonly<Record<string, number>> = Object.freeze({
   AUTHORIZATION_QUOTE_MISMATCH: 409,
   SESSION_AUTHORIZATION_INVALID: 409,
   QUOTE_EXPIRED: 409,
+  QUOTE_NOT_AWAITING_REVIEW: 409,
   // Reachable for the first time through buyer authorization; without an
   // explicit mapping it would fall through to a misleading 500.
   CONTRACT_CHANGED: 409,
