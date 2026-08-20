@@ -16,7 +16,10 @@ import type {
 } from '../_lib/types';
 import { fieldByKey, fmtMoney, hexId } from '../_lib/types';
 import { loadDraft, loadPublished, publish, saveDraft } from '../_lib/store';
-import { CoreApiError, publishCoreContract } from '../_lib/core-api-client';
+import { CoreApiError, getPublishedCoreContract, publishCoreContract } from '../_lib/core-api-client';
+import { fieldsFromFlowVariables } from '../_lib/merchant-lab-resolution';
+import type { CommerceContractV0 } from '../../../packages/opencommerce-core/src/index';
+import CorePublishedWorkspace from './core-published-workspace';
 import TestResolutionPanel from './test-resolution-panel';
 import {
   CoreReviewStoreError,
@@ -291,6 +294,11 @@ export default function MerchantWorkspace({ slug }: { slug: string }) {
   const [coreStatus, setCoreStatus] = useState<string | null>(null);
   const [adminPassword, setAdminPassword] = useState('');
   const [publishing, setPublishing] = useState(false);
+  /* Core is the authority for published state. It is read on every load, so a
+   * browser with no draft can still operate a published merchant, and a
+   * browser with a draft can see what is actually live. */
+  const [coreContract, setCoreContract] = useState<CommerceContractV0 | null>(null);
+  const [coreLoaded, setCoreLoaded] = useState(false);
 
   useEffect(() => {
     const d = loadDraft(slug);
@@ -299,6 +307,22 @@ export default function MerchantWorkspace({ slug }: { slug: string }) {
     setActiveType(d?.merchant.offeringTypes[0]?.key ?? null);
     setCoreFlowKey(d?.merchant.flows?.length === 1 ? d.merchant.flows[0]!.key : '');
     setLoaded(true);
+  }, [slug]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const published = await getPublishedCoreContract(slug);
+        if (!cancelled) setCoreContract(published);
+      } catch {
+        // A Core read failure must not block the local authoring workflow.
+        if (!cancelled) setCoreContract(null);
+      } finally {
+        if (!cancelled) setCoreLoaded(true);
+      }
+    })();
+    return () => { cancelled = true; };
   }, [slug]);
 
   useEffect(() => {
@@ -321,8 +345,22 @@ export default function MerchantWorkspace({ slug }: { slug: string }) {
     }
   }, [contract, coreFlowKey]);
 
-  if (!loaded) {
+  if (!loaded || !coreLoaded) {
     return <div className="p-10 text-center font-mono text-[12px] text-zinc-400">loading workspace…</div>;
+  }
+
+  // No authoring draft in this browser, but Core has a published contract:
+  // hydrate a usable read-only workspace from Core rather than claiming the
+  // merchant does not exist.
+  if (!contract && coreContract !== null) {
+    return (
+      <CorePublishedWorkspace
+        slug={slug}
+        contract={coreContract}
+        adminPassword={adminPassword}
+        onAdminPasswordChange={setAdminPassword}
+      />
+    );
   }
 
   if (!contract) {
@@ -480,7 +518,12 @@ export default function MerchantWorkspace({ slug }: { slug: string }) {
           </span>
           <span className={cls('rounded px-2 py-1 font-mono text-[11px]',
             published ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700')}>
-            {published ? `published v${published.version}` : 'pilot: draft status — not published'}
+            {published ? `local published v${published.version}` : 'pilot: draft status — not published'}
+          </span>
+          {/* Core is the authority for what is actually live. */}
+          <span className={cls('rounded px-2 py-1 font-mono text-[11px]',
+            coreContract ? 'bg-emerald-50 text-emerald-700' : 'bg-zinc-100 text-zinc-600')}>
+            {coreContract ? `Core: published v${coreContract.version}` : 'Core: not published'}
           </span>
           <Link href={`/opencommerce/${slug}/preview`}
             className="h-8 rounded-md border border-zinc-200 bg-white px-3 text-[12.5px] font-medium leading-8 text-zinc-700 hover:border-zinc-300">
@@ -583,9 +626,9 @@ export default function MerchantWorkspace({ slug }: { slug: string }) {
       {/* Test resolution and merchant approval: define -> publish -> test -> approve */}
       <TestResolutionPanel
         merchantSlug={slug}
-        flow={selectedCoreFlow}
+        fields={selectedCoreFlow === undefined ? null : fieldsFromFlowVariables(selectedCoreFlow.variables)}
         adminPassword={adminPassword}
-        published={published !== null}
+        published={coreContract !== null}
       />
 
       <div className="grid gap-5 lg:grid-cols-[200px_1fr]">

@@ -199,6 +199,46 @@ async function authorize(
   );
 }
 
+/**
+ * Simulating the passage of time means writing fields the guards hold
+ * immutable, so the guard is disabled for exactly that write.
+ *
+ * The whole disable/update/enable runs inside ONE transaction. Postgres holds
+ * the ACCESS EXCLUSIVE lock until commit, so a concurrent connection — the
+ * route handlers use a different pool — waits for the lock instead of
+ * observing a briefly-unguarded table. Doing this as three separate
+ * statements is racy, and was observed failing about one run in five.
+ */
+async function ageQuote(quoteId: string, createdAt: string, expiresAt: string): Promise<void> {
+  await sql.begin(async (tx) => {
+    await tx`ALTER TABLE opencommerce_quotes DISABLE TRIGGER opencommerce_quotes_guard_update`;
+    await tx`
+      UPDATE opencommerce_quotes
+      SET created_at = ${createdAt},
+          expires_at = ${expiresAt},
+          document = jsonb_set(
+            jsonb_set(document, '{created_at}', to_jsonb(${createdAt}::text)),
+            '{expires_at}', to_jsonb(${expiresAt}::text)
+          )
+      WHERE merchant_id = ${MERCHANT} AND quote_id = ${quoteId}
+    `;
+    await tx`ALTER TABLE opencommerce_quotes ENABLE TRIGGER opencommerce_quotes_guard_update`;
+  });
+}
+
+/** Grant expiry is immutable by trigger; same single-transaction treatment. */
+async function lapseGrant(sessionId: string): Promise<void> {
+  await sql.begin(async (tx) => {
+    await tx`ALTER TABLE opencommerce_sessions DISABLE TRIGGER opencommerce_sessions_guard_authorization`;
+    await tx`
+      UPDATE opencommerce_sessions
+      SET authorization_grant_expires_at = now() - interval '1 second'
+      WHERE merchant_id = ${MERCHANT} AND session_id = ${sessionId}
+    `;
+    await tx`ALTER TABLE opencommerce_sessions ENABLE TRIGGER opencommerce_sessions_guard_authorization`;
+  });
+}
+
 async function errorCode(response: Response): Promise<string> {
   return (await response.json() as { error: { code: string } }).error.code;
 }
@@ -428,18 +468,7 @@ describe('merchant Quote approval', () => {
     // an impossible row rather than an expired one.
     const created = new Date(Date.now() - 7_200_000).toISOString();
     const lapsed = new Date(Date.now() - 3_600_000).toISOString();
-    await sql`ALTER TABLE opencommerce_quotes DISABLE TRIGGER opencommerce_quotes_guard_update`;
-    await sql`
-      UPDATE opencommerce_quotes
-      SET created_at = ${created},
-          expires_at = ${lapsed},
-          document = jsonb_set(
-            jsonb_set(document, '{created_at}', to_jsonb(${created}::text)),
-            '{expires_at}', to_jsonb(${lapsed}::text)
-          )
-      WHERE merchant_id = ${MERCHANT} AND quote_id = ${quoteId}
-    `;
-    await sql`ALTER TABLE opencommerce_quotes ENABLE TRIGGER opencommerce_quotes_guard_update`;
+    await ageQuote(quoteId, created, lapsed);
 
     const response = await approveQuoteAs(MERCHANT, quoteId, 'approve:expired');
     assert.equal(response.status, 409);
@@ -625,13 +654,7 @@ describe('buyer authorization redemption', () => {
     // Simulating the passage of time. The authorization guard trigger makes
     // grant expiry immutable on purpose, so it is disabled for exactly this
     // write and restored immediately.
-    await sql`ALTER TABLE opencommerce_sessions DISABLE TRIGGER opencommerce_sessions_guard_authorization`;
-    await sql`
-      UPDATE opencommerce_sessions
-      SET authorization_grant_expires_at = now() - interval '1 second'
-      WHERE merchant_id = ${MERCHANT} AND session_id = ${session.session.session_id}
-    `;
-    await sql`ALTER TABLE opencommerce_sessions ENABLE TRIGGER opencommerce_sessions_guard_authorization`;
+    await lapseGrant(session.session.session_id);
 
     const response = await authorize(session.session.session_id, grant, quoteId);
     assert.equal(response.status, 401);

@@ -1,4 +1,5 @@
 import type {
+  CommerceContractV0,
   CommerceEvent,
   CommerceSession,
   CreateDraftQuoteResult,
@@ -129,6 +130,21 @@ export async function approveCoreQuote(
     headers: mutationHeaders(options.idempotencyKey, adminPassword),
     body: JSON.stringify({}),
   }));
+}
+
+/**
+ * The merchant's current published Core Contract, or null when none exists.
+ *
+ * Core is the authority for published merchant identity, so a control surface
+ * with an empty browser can still resolve who the merchant is.
+ */
+export async function getPublishedCoreContract(
+  merchantId: string,
+  fetcher: typeof fetch = fetch,
+): Promise<CommerceContractV0 | null> {
+  const response = await fetcher(endpoint(merchantId, '/contracts/published'));
+  if (response.status === 404) return null;
+  return responseJson(response);
 }
 
 export async function getCoreQuote(

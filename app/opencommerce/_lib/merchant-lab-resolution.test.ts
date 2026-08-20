@@ -9,11 +9,15 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import type { Quote } from '../../../packages/opencommerce-core/src/index';
+import type { CommerceContractV0, Quote } from '../../../packages/opencommerce-core/src/index';
 import type { FlowVariable } from './types';
 import {
   approveTestQuote,
   coerceFlowInputs,
+  coerceTestInputs,
+  describePublishedContract,
+  fieldsFromCoreInputs,
+  fieldsFromFlowVariables,
   formatMinor,
   runTestResolution,
   summarizeQuote,
@@ -297,6 +301,102 @@ describe('merchant approval', () => {
     assert.equal(outcome.kind, 'failed');
     if (outcome.kind !== 'failed') return;
     assert.match(outcome.message, /administrator authorization/);
+  });
+});
+
+describe('requirement fields from either source', () => {
+  const CORE_INPUTS = [
+    { key: 'nights', label: 'Nights', type: 'integer', required: true, min: 1, max: 30, prompt: 'How many nights?' },
+    { key: 'breakfast', label: 'Breakfast', type: 'boolean' },
+    { key: 'room_style', label: 'Room style', type: 'select', options: ['garden', 'city'] },
+    { key: 'notes', label: 'Notes', type: 'text' },
+  ] as const;
+
+  it('projects a browser-local flow onto the neutral shape', () => {
+    assert.deepEqual(fieldsFromFlowVariables(VARIABLES), [
+      { key: 'nights', label: 'Nights', kind: 'integer', required: true, prompt: 'How many nights?' },
+      { key: 'breakfast', label: 'Breakfast', kind: 'boolean', required: false, prompt: 'Add breakfast?' },
+      { key: 'room_style', label: 'Room style', kind: 'select', required: false, options: ['garden', 'city'], prompt: 'Which room?' },
+    ]);
+  });
+
+  it('projects published Core inputs onto the same shape', () => {
+    assert.deepEqual(fieldsFromCoreInputs(CORE_INPUTS), [
+      { key: 'nights', label: 'Nights', kind: 'integer', required: true, prompt: 'How many nights?' },
+      { key: 'breakfast', label: 'Breakfast', kind: 'boolean', required: false },
+      { key: 'room_style', label: 'Room style', kind: 'select', required: false, options: ['garden', 'city'] },
+      { key: 'notes', label: 'Notes', kind: 'text', required: false },
+    ]);
+  });
+
+  it('coerces identically whichever source the merchant arrived from', () => {
+    const form = { nights: '2', breakfast: 'true', room_style: 'garden' };
+    assert.deepEqual(
+      coerceTestInputs(fieldsFromCoreInputs(CORE_INPUTS), form),
+      coerceFlowInputs(VARIABLES, form),
+    );
+  });
+
+  it('carries a text requirement through as a string', () => {
+    assert.deepEqual(
+      coerceTestInputs(fieldsFromCoreInputs(CORE_INPUTS), { notes: 'late arrival' }),
+      { notes: 'late arrival' },
+    );
+  });
+});
+
+describe('published Core identity', () => {
+  const contract = {
+    schema_version: 'opencommerce.contract.v0',
+    contract_id: 'oc:lab-hotel:stay',
+    merchant_id: MERCHANT,
+    version: 41,
+    status: 'published',
+    contract_hash: `sha256:${'b'.repeat(64)}`,
+    offerings: { types: [], items: [{ id: 'room_standard', type: 'rooms', values: {} }] },
+    inputs: [{ key: 'nights', label: 'Nights', type: 'integer', required: true, prompt: 'How many nights?' }],
+    pricing: [],
+    rules: [],
+    policies: [],
+    tax_treatment: { mode: 'exclusive' },
+    quote_ttl: { seconds: 900 },
+    metadata: { merchant_name: 'Lab Hotel', legacy_flow_label: 'Stay' },
+    trust: [],
+    created_at: '2026-08-05T10:00:00.000Z',
+  } as unknown as CommerceContractV0;
+
+  it('describes a merchant a browser has never seen before', () => {
+    const identity = describePublishedContract(contract);
+    assert.equal(identity.merchant_id, MERCHANT);
+    assert.equal(identity.merchant_name, 'Lab Hotel');
+    assert.equal(identity.contract_id, 'oc:lab-hotel:stay');
+    assert.equal(identity.version, 41);
+    assert.equal(identity.flow_label, 'Stay');
+    assert.equal(identity.offering_count, 1);
+    assert.equal(identity.quote_ttl_seconds, 900);
+    assert.deepEqual(identity.fields, [
+      { key: 'nights', label: 'Nights', kind: 'integer', required: true, prompt: 'How many nights?' },
+    ]);
+  });
+
+  it('falls back to the merchant id when no display name was projected', () => {
+    const anonymous = { ...contract, metadata: {} } as unknown as CommerceContractV0;
+    const identity = describePublishedContract(anonymous);
+    assert.equal(identity.merchant_name, MERCHANT);
+    assert.equal(identity.flow_label, null);
+  });
+
+  it('exposes no draft-authoring capability, so nothing here can overwrite a publication', () => {
+    const identity = describePublishedContract(contract);
+    // The projection is read-only by construction: it carries identity and
+    // requirement fields, and no offering write surface.
+    assert.deepEqual(
+      Object.keys(identity).sort(),
+      [
+        'contract_hash', 'contract_id', 'fields', 'flow_label', 'merchant_id',
+        'merchant_name', 'offering_count', 'quote_ttl_seconds', 'version',
+      ],
+    );
   });
 });
 

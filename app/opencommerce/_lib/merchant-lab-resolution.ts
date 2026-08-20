@@ -22,6 +22,7 @@ import type {
   RawInputs,
   UnresolvableReason,
 } from '../../../packages/opencommerce-core/src/index';
+import type { CommerceContractV0 } from '../../../packages/opencommerce-core/src/index';
 import type { FlowVariable } from './types';
 import {
   CoreApiError,
@@ -40,33 +41,114 @@ export type ApprovalOutcome =
   | { readonly kind: 'approved'; readonly quote: Quote; readonly replayed: boolean }
   | { readonly kind: 'failed'; readonly message: string };
 
+/* ── requirement fields ────────────────────────────────────────────────
+ *
+ * A merchant may reach Test Resolution from two places: a browser-local draft
+ * (whose flow declares FlowVariables) or a published Core Contract (which
+ * declares InputDefinitions). Both are projected onto one neutral shape so the
+ * panel and its coercion logic never branch on where the merchant came from.
+ */
+
+export type TestInputKind = 'integer' | 'select' | 'boolean' | 'text';
+
+export type TestInputField = {
+  readonly key: string;
+  readonly label: string;
+  readonly kind: TestInputKind;
+  readonly required: boolean;
+  readonly options?: readonly string[];
+  readonly prompt?: string;
+};
+
+export function fieldsFromFlowVariables(variables: readonly FlowVariable[]): readonly TestInputField[] {
+  return variables.map((variable) => ({
+    key: variable.key,
+    label: variable.label,
+    kind: variable.type === 'number' ? 'integer' : variable.type,
+    required: variable.required === true,
+    ...(variable.options === undefined ? {} : { options: variable.options }),
+    ...(variable.question === undefined ? {} : { prompt: variable.question }),
+  }));
+}
+
+export function fieldsFromCoreInputs(inputs: readonly InputDefinition[]): readonly TestInputField[] {
+  return inputs.map((input) => ({
+    key: input.key,
+    label: input.label,
+    kind: input.type,
+    required: input.required === true,
+    ...(input.options === undefined ? {} : { options: input.options }),
+    ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
+  }));
+}
+
 /**
  * Turn the panel's string form state into the scalar inputs Core accepts.
  *
  * Blank optional values are omitted rather than sent as empty strings, so a
  * merchant leaving a field alone reproduces what a buyer omitting it would do.
  */
-export function coerceFlowInputs(
-  variables: readonly FlowVariable[],
+export function coerceTestInputs(
+  fields: readonly TestInputField[],
   form: Readonly<Record<string, string>>,
 ): RawInputs {
   const inputs: Record<string, string | number | boolean> = {};
-  for (const variable of variables) {
-    const raw = (form[variable.key] ?? '').trim();
+  for (const field of fields) {
+    const raw = (form[field.key] ?? '').trim();
     if (raw === '') continue;
-    if (variable.type === 'number') {
+    if (field.kind === 'integer') {
       const parsed = Number(raw);
       // Core requires safe integers; a non-integer is left out so the resolver
       // reports it as missing rather than silently rounding a merchant's test.
       if (!Number.isSafeInteger(parsed)) continue;
-      inputs[variable.key] = parsed;
-    } else if (variable.type === 'boolean') {
-      inputs[variable.key] = raw === 'true';
+      inputs[field.key] = parsed;
+    } else if (field.kind === 'boolean') {
+      inputs[field.key] = raw === 'true';
     } else {
-      inputs[variable.key] = raw;
+      inputs[field.key] = raw;
     }
   }
   return inputs;
+}
+
+/** Convenience for the browser-local draft path. */
+export function coerceFlowInputs(
+  variables: readonly FlowVariable[],
+  form: Readonly<Record<string, string>>,
+): RawInputs {
+  return coerceTestInputs(fieldsFromFlowVariables(variables), form);
+}
+
+/* ── published Core identity ───────────────────────────────────────────── */
+
+export type PublishedCoreIdentity = {
+  readonly merchant_id: string;
+  readonly merchant_name: string;
+  readonly contract_id: string;
+  readonly version: number;
+  readonly contract_hash: string;
+  readonly flow_label: string | null;
+  readonly offering_count: number;
+  readonly quote_ttl_seconds: number;
+  readonly fields: readonly TestInputField[];
+};
+
+/**
+ * What a control surface needs to present a published merchant, taken from
+ * Core rather than from anything this browser happens to remember.
+ */
+export function describePublishedContract(contract: CommerceContractV0): PublishedCoreIdentity {
+  return {
+    merchant_id: contract.merchant_id,
+    merchant_name: contract.metadata.merchant_name ?? contract.merchant_id,
+    contract_id: contract.contract_id,
+    version: contract.version,
+    contract_hash: contract.contract_hash,
+    flow_label: contract.metadata.legacy_flow_label ?? null,
+    offering_count: contract.offerings.items.length,
+    quote_ttl_seconds: contract.quote_ttl.seconds,
+    fields: fieldsFromCoreInputs(contract.inputs),
+  };
 }
 
 function explain(error: unknown): string {

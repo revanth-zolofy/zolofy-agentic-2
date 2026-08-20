@@ -11,14 +11,14 @@
 /*  _lib/merchant-lab-resolution.ts and is tested there.               */
 /* ------------------------------------------------------------------ */
 
-import { useMemo, useState } from 'react';
-import type { PilotFlow } from '../_lib/types';
+import { useState } from 'react';
 import {
   approveTestQuote,
-  coerceFlowInputs,
+  coerceTestInputs,
   formatMinor,
   runTestResolution,
   summarizeQuote,
+  type TestInputField,
   type TestResolutionOutcome,
 } from '../_lib/merchant-lab-resolution';
 
@@ -47,16 +47,16 @@ function Row({ label, value, mono = false }: { label: string; value: string; mon
 
 export default function TestResolutionPanel({
   merchantSlug,
-  flow,
+  fields,
   adminPassword,
   published,
 }: {
   readonly merchantSlug: string;
-  readonly flow: PilotFlow | undefined;
+  /** Null when no flow or published contract declares any requirements yet. */
+  readonly fields: readonly TestInputField[] | null;
   readonly adminPassword: string;
   readonly published: boolean;
 }) {
-  const variables = useMemo(() => flow?.variables ?? [], [flow]);
   const [form, setForm] = useState<Record<string, string>>({});
   const [outcome, setOutcome] = useState<TestResolutionOutcome | null>(null);
   const [running, setRunning] = useState(false);
@@ -68,14 +68,14 @@ export default function TestResolutionPanel({
   }
 
   async function run() {
-    if (flow === undefined || running) return;
+    if (fields === null || running) return;
     setRunning(true);
     setNotice(null);
     setOutcome(null);
     try {
       const result = await runTestResolution(
         merchantSlug,
-        coerceFlowInputs(variables, form),
+        coerceTestInputs(fields, form),
         { idempotencyKey: `lab:resolve:${crypto.randomUUID()}` },
       );
       setOutcome(result);
@@ -128,35 +128,35 @@ export default function TestResolutionPanel({
         )}
       </div>
 
-      {flow === undefined ? (
+      {fields === null ? (
         <p className="mt-3 rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-[12px] text-zinc-500">
           Select the exact buyer flow above to test its resolution.
         </p>
       ) : (
         <>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {variables.map((variable) => (
-              <Field key={variable.key} label={`${variable.label}${variable.required ? ' *' : ''}`}>
-                {variable.type === 'boolean' ? (
-                  <select className={INPUT} value={form[variable.key] ?? ''} onChange={(e) => set(variable.key, e.target.value)}>
+            {fields.map((field) => (
+              <Field key={field.key} label={`${field.label}${field.required ? ' *' : ''}`}>
+                {field.kind === 'boolean' ? (
+                  <select className={INPUT} value={form[field.key] ?? ''} onChange={(e) => set(field.key, e.target.value)}>
                     <option value="">Not specified</option>
                     <option value="true">Yes</option>
                     <option value="false">No</option>
                   </select>
-                ) : variable.type === 'select' ? (
-                  <select className={INPUT} value={form[variable.key] ?? ''} onChange={(e) => set(variable.key, e.target.value)}>
+                ) : field.kind === 'select' ? (
+                  <select className={INPUT} value={form[field.key] ?? ''} onChange={(e) => set(field.key, e.target.value)}>
                     <option value="">Not specified</option>
-                    {(variable.options ?? []).map((option) => (
+                    {(field.options ?? []).map((option) => (
                       <option key={option} value={option}>{option}</option>
                     ))}
                   </select>
                 ) : (
                   <input
                     className={INPUT}
-                    inputMode="numeric"
-                    value={form[variable.key] ?? ''}
-                    onChange={(e) => set(variable.key, e.target.value)}
-                    placeholder={variable.question}
+                    inputMode={field.kind === 'integer' ? 'numeric' : 'text'}
+                    value={form[field.key] ?? ''}
+                    onChange={(e) => set(field.key, e.target.value)}
+                    placeholder={field.prompt ?? field.label}
                   />
                 )}
               </Field>
