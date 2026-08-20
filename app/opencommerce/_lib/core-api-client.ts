@@ -1,6 +1,8 @@
 import type {
   CommerceEvent,
+  CommerceSession,
   CreateDraftQuoteResult,
+  MandateRecord,
   Quote,
   RawInputs,
 } from '../../../packages/opencommerce-core/src/index';
@@ -116,4 +118,73 @@ export async function getCoreQuoteEvents(
   fetcher: typeof fetch = fetch,
 ): Promise<readonly CommerceEvent[]> {
   return responseJson(await fetcher(endpoint(merchantId, `/quotes/${encodeURIComponent(quoteId)}/events`)));
+}
+
+/* ── buyer surface ─────────────────────────────────────────────────────
+ *
+ * Read paths are public: a Session, its Quote and its trace carry no
+ * secrets. The single write path, authorization, is gated by a one-time
+ * buyer grant that travels only in an Authorization header.
+ */
+
+export type CoreSessionTrace = {
+  readonly session: CommerceSession;
+  readonly events: readonly CommerceEvent[];
+};
+
+export async function getCoreSessionTrace(
+  merchantId: string,
+  sessionId: string,
+  fetcher: typeof fetch = fetch,
+): Promise<CoreSessionTrace> {
+  return responseJson(await fetcher(endpoint(merchantId, `/sessions/${encodeURIComponent(sessionId)}/trace`)));
+}
+
+export async function getCoreMandate(
+  merchantId: string,
+  sessionId: string,
+  mandateId: string,
+  fetcher: typeof fetch = fetch,
+): Promise<MandateRecord> {
+  return responseJson(await fetcher(endpoint(
+    merchantId,
+    `/sessions/${encodeURIComponent(sessionId)}/mandates/${encodeURIComponent(mandateId)}`,
+  )));
+}
+
+export type AuthorizeCoreSessionResponse = {
+  readonly session_id: string;
+  readonly quote: Quote;
+  readonly mandate: MandateRecord;
+  readonly events: readonly CommerceEvent[];
+  readonly authorized_at: string;
+};
+
+/**
+ * Redeem a buyer authorization grant.
+ *
+ * The grant is passed as `Authorization: Grant <secret>` and never as a query
+ * parameter or request-body field, so it cannot leak through a URL, a server
+ * access log, or a referrer header.
+ */
+export async function authorizeCoreSession(
+  merchantId: string,
+  sessionId: string,
+  quoteId: string,
+  grant: string,
+  options: CoreApiRequestOptions,
+): Promise<AuthorizeCoreSessionResponse> {
+  const fetcher = options.fetch ?? fetch;
+  if (options.idempotencyKey.length === 0) {
+    throw new CoreApiError('INVALID_IDEMPOTENCY_KEY', 'Idempotency-Key is required', 400);
+  }
+  return responseJson(await fetcher(endpoint(merchantId, `/sessions/${encodeURIComponent(sessionId)}/authorize`), {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'idempotency-key': options.idempotencyKey,
+      authorization: `Grant ${grant}`,
+    },
+    body: JSON.stringify({ quote_id: quoteId }),
+  }));
 }

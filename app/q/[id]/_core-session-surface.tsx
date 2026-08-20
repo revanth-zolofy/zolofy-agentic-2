@@ -1,0 +1,495 @@
+'use client';
+
+/* ------------------------------------------------------------------ */
+/*  Core-backed buyer surface for /q/{sessionId}.                      */
+/*                                                                     */
+/*  Everything shown here comes from OpenCommerce Core over HTTP. This */
+/*  branch never reads browser-local E-SKU state: the price a buyer    */
+/*  acts on is the merchant-approved Quote the server holds, not       */
+/*  something this device remembers.                                   */
+/*                                                                     */
+/*  THE GRANT. The buyer arrives at /q/{sessionId}#{grant}. The        */
+/*  fragment is read once, kept in a ref, and stripped from the        */
+/*  address bar immediately. It is never written to storage, never     */
+/*  placed in a query parameter, never logged, and never included in   */
+/*  any payload — it travels only as an Authorization header. It is    */
+/*  dropped from memory the moment authorization succeeds.             */
+/*                                                                     */
+/*  Redeeming a grant proves the holder had the secret. It does not    */
+/*  prove who they are, so the language here is "authorized", never    */
+/*  "verified" or "identity confirmed".                                */
+/* ------------------------------------------------------------------ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  CommerceEvent,
+  CommerceSession,
+  MandateRecord,
+  Quote,
+} from '../../../packages/opencommerce-core/src/index';
+import {
+  CoreApiError,
+  authorizeCoreSession,
+  getCoreMandate,
+  getCoreQuote,
+  getCoreSessionTrace,
+} from '../../opencommerce/_lib/core-api-client';
+import CommerceTraceTimeline from '../../opencommerce/_components/commerce-trace-timeline';
+
+const ACCENT = '#18181b';
+
+type LoadState =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'error'; readonly message: string }
+  | {
+      readonly kind: 'ready';
+      readonly session: CommerceSession;
+      readonly events: readonly CommerceEvent[];
+      readonly quote: Quote | null;
+      readonly mandate: MandateRecord | null;
+    };
+
+type ActionState =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'authorizing' }
+  | { readonly kind: 'failed'; readonly message: string };
+
+function money(amountMinor: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amountMinor / 100);
+  } catch {
+    return `${(amountMinor / 100).toFixed(2)} ${currency}`;
+  }
+}
+
+function formatInstant(value: string): string {
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) return value;
+  return new Date(parsed).toLocaleString(undefined, {
+    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+  });
+}
+
+function formatInputValue(value: unknown): string {
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  if (value === null || value === undefined) return '—';
+  return String(value);
+}
+
+function Card({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="mt-4 rounded-xl border border-zinc-200 bg-white">
+      <h2 className="border-b border-zinc-100 px-5 py-2.5 text-[12.5px] font-medium text-zinc-400">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function Notice({
+  tone, title, body,
+}: { tone: 'neutral' | 'good' | 'warn'; title: string; body: string }) {
+  const palette = {
+    neutral: 'border-zinc-200 bg-zinc-50 text-zinc-600',
+    good: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+    warn: 'border-amber-200 bg-amber-50 text-amber-900',
+  }[tone];
+  return (
+    <div className={`mt-4 rounded-xl border px-5 py-4 ${palette}`}>
+      <p className="text-[15px] font-medium">{title}</p>
+      <p className="mt-1 text-[13.5px] leading-relaxed opacity-90">{body}</p>
+    </div>
+  );
+}
+
+export default function CoreSessionSurface({ sessionId }: { readonly sessionId: string }) {
+  const [merchantId, setMerchantId] = useState<string | null>(null);
+  const [load, setLoad] = useState<LoadState>({ kind: 'loading' });
+  const [action, setAction] = useState<ActionState>({ kind: 'idle' });
+  const [hasGrant, setHasGrant] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+
+  /* The secret lives here and nowhere else. A ref, not state, so it is never
+   * part of a render snapshot or a serialized component tree. */
+  const grantRef = useRef<string | null>(null);
+
+  /* Disabling the button through state is not enough on its own: a state
+   * update is asynchronous, so several clicks landing in the same task all run
+   * before React re-renders with `disabled`. This ref closes that window
+   * synchronously, on the first click. */
+  const inFlightRef = useRef(false);
+
+  /* ── read the fragment once, then remove it from the visible URL ── */
+  useEffect(() => {
+    const fragment = window.location.hash.startsWith('#')
+      ? decodeURIComponent(window.location.hash.slice(1))
+      : '';
+    const params = new URLSearchParams(window.location.search);
+    setMerchantId(params.get('m'));
+
+    if (fragment.length > 0) {
+      grantRef.current = fragment;
+      setHasGrant(true);
+    }
+
+    // Strip the secret from the address bar before anything can copy,
+    // bookmark or screenshot it. replaceState leaves no history entry holding
+    // the grant either.
+    //
+    // This runs more than once on purpose: the App Router re-applies the
+    // requested URL while it hydrates, which puts the fragment back if it is
+    // only cleared on mount. Re-asserting on the next frame, and again on any
+    // hashchange, is what actually keeps it out of the address bar.
+    const strip = () => {
+      if (window.location.hash.length > 0) {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+      }
+    };
+    strip();
+    const frame = window.requestAnimationFrame(strip);
+    const settled = window.setTimeout(strip, 250);
+    window.addEventListener('hashchange', strip);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(settled);
+      window.removeEventListener('hashchange', strip);
+    };
+  }, []);
+
+  const refresh = useCallback(async (merchant: string) => {
+    const trace = await getCoreSessionTrace(merchant, sessionId);
+    const quoteId = trace.session.quote_id;
+    const quote = quoteId === undefined ? null : await getCoreQuote(merchant, quoteId);
+    // The Mandate id is recovered from the trace rather than stored anywhere
+    // client-side, which is also how an already-used grant resolves to a real
+    // status instead of an unknown failure.
+    const issued = trace.events.find((event) => event.type === 'mandate_issued');
+    const mandate = issued?.mandate_id === undefined
+      ? null
+      : await getCoreMandate(merchant, sessionId, issued.mandate_id);
+    setLoad({ kind: 'ready', session: trace.session, events: trace.events, quote, mandate });
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (merchantId === null) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        await refresh(merchantId);
+      } catch (error) {
+        if (cancelled) return;
+        setLoad({
+          kind: 'error',
+          message: error instanceof CoreApiError && error.status === 404
+            ? 'We could not find this offer. The link may be incorrect or the offer may no longer exist.'
+            : 'We could not load this offer right now. Please try again shortly.',
+        });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [merchantId, refresh]);
+
+  /* Expiry is derived, so the countdown must be driven by a live clock. */
+  useEffect(() => {
+    if (load.kind !== 'ready' || load.quote === null) return;
+    if (load.quote.status !== 'issued') return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [load]);
+
+  const authorize = useCallback(async () => {
+    if (merchantId === null || load.kind !== 'ready' || load.quote === null) return;
+    const grant = grantRef.current;
+    if (grant === null) return;
+    if (inFlightRef.current) return;
+
+    inFlightRef.current = true;
+    setAction({ kind: 'authorizing' });
+    try {
+      await authorizeCoreSession(merchantId, sessionId, load.quote.quote_id, grant, {
+        idempotencyKey: `authorize:${sessionId}`,
+      });
+      // Spent. Drop the secret before the UI re-renders.
+      grantRef.current = null;
+      setHasGrant(false);
+      await refresh(merchantId);
+      setAction({ kind: 'idle' });
+      inFlightRef.current = false;
+    } catch (error) {
+      const code = error instanceof CoreApiError ? error.code : 'UNKNOWN';
+      if (code === 'AUTHORIZATION_ALREADY_USED') {
+        // Not an unknown failure: the authorization exists. Show its real
+        // outcome instead of an error.
+        grantRef.current = null;
+        setHasGrant(false);
+        await refresh(merchantId).catch(() => undefined);
+        setAction({ kind: 'idle' });
+        inFlightRef.current = false;
+        return;
+      }
+      grantRef.current = null;
+      setHasGrant(false);
+      await refresh(merchantId).catch(() => undefined);
+      inFlightRef.current = false;
+      setAction({
+        kind: 'failed',
+        message: {
+          AUTHORIZATION_GRANT_EXPIRED: 'This authorization link has expired. Please start a new request.',
+          AUTHORIZATION_GRANT_INVALID: 'This authorization link is not valid for this offer.',
+          AUTHORIZATION_GRANT_REQUIRED: 'This authorization link is incomplete. Please reopen the original link.',
+          AUTHORIZATION_QUOTE_MISMATCH: 'This offer changed since the link was created. Please start a new request.',
+          MERCHANT_APPROVAL_REQUIRED: 'The merchant has not approved this offer yet.',
+          QUOTE_EXPIRED: 'This offer has expired. Please start a new request.',
+          CONTRACT_CHANGED: 'The merchant updated their terms since this offer was made. Please start a new request.',
+        }[code] ?? 'We could not complete this authorization. Please start a new request.',
+      });
+    }
+  }, [merchantId, load, sessionId, refresh]);
+
+  /* ── missing merchant reference ── */
+  if (merchantId === null && load.kind === 'loading') {
+    return (
+      <Shell>
+        <div className="flex justify-center py-20">
+          <div className="h-8 w-8 animate-pulse rounded-full bg-zinc-200" aria-hidden />
+          <span className="sr-only">Loading</span>
+        </div>
+      </Shell>
+    );
+  }
+
+  if (load.kind === 'loading') {
+    return (
+      <Shell>
+        <div className="flex justify-center py-20">
+          <div className="h-8 w-8 animate-pulse rounded-full bg-zinc-200" aria-hidden />
+          <span className="sr-only">Loading</span>
+        </div>
+      </Shell>
+    );
+  }
+
+  if (load.kind === 'error') {
+    return (
+      <Shell>
+        <h1 className="text-[20px] font-semibold tracking-[-0.015em] text-zinc-950">
+          We couldn&apos;t open this offer
+        </h1>
+        <p className="mt-2 text-[14.5px] leading-relaxed text-zinc-500">{load.message}</p>
+      </Shell>
+    );
+  }
+
+  const { session, events, quote, mandate } = load;
+  const merchant = merchantId ?? session.merchant_id;
+  const quoteExpiresAt = quote === null ? null : Date.parse(quote.expires_at);
+  const lapsed = quoteExpiresAt !== null && now >= quoteExpiresAt;
+  const authorized = quote !== null && quote.status === 'accepted';
+  const awaitingReview = quote !== null && quote.status === 'needs_merchant_review';
+  const offered = quote !== null && quote.status === 'issued';
+  const rejected = quote !== null && quote.status === 'rejected';
+
+  return (
+    <Shell merchantId={merchant}>
+      <div className="flex items-baseline justify-between gap-3">
+        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-zinc-950">
+          {authorized ? 'Offer authorized' : 'Your offer'}
+        </h1>
+        {offered && !lapsed && quoteExpiresAt !== null && (
+          <span className="shrink-0 font-zolofy-mono text-[13px] tabular-nums text-zinc-400">
+            {Math.max(0, Math.floor((quoteExpiresAt - now) / 60000))}:
+            {String(Math.max(0, Math.floor(((quoteExpiresAt - now) % 60000) / 1000))).padStart(2, '0')} left
+          </span>
+        )}
+      </div>
+      <p className="mt-2 text-[14.5px] leading-relaxed text-zinc-500">
+        Priced by {merchant}&apos;s own rules. Nothing here was estimated by an AI.
+      </p>
+
+      {/* ── state: no quote resolved ── */}
+      {quote === null && (
+        <Notice
+          tone="warn"
+          title="This request has not produced an offer"
+          body={session.state === 'needs_input'
+            ? 'Some details are still needed before this can be priced.'
+            : 'This request could not be resolved into an offer.'}
+        />
+      )}
+
+      {/* ── state 1: needs_merchant_review ── */}
+      {awaitingReview && (
+        <Notice
+          tone="neutral"
+          title="Awaiting merchant approval."
+          body="This offer has been resolved from the merchant’s rules but the merchant has not approved it yet. There is nothing to authorize until they do."
+        />
+      )}
+
+      {/* ── state 5: expired ── */}
+      {offered && lapsed && (
+        <Notice
+          tone="warn"
+          title="This offer has expired"
+          body="Offers stay valid for a short window so the price shown is one the merchant can actually honor. A new resolution is required."
+        />
+      )}
+
+      {rejected && (
+        <Notice
+          tone="warn"
+          title="This offer was withdrawn"
+          body="The merchant rejected this offer. A new resolution is required."
+        />
+      )}
+
+      {/* ── state 4: authorized ── */}
+      {authorized && (
+        <Notice
+          tone="good"
+          title="Buyer authorization recorded"
+          body="These exact terms were authorized and a mandate was issued. The merchant can now act on this offer."
+        />
+      )}
+
+      {/* ── failure surfaced from an authorization attempt ── */}
+      {action.kind === 'failed' && (
+        <Notice tone="warn" title="Authorization not completed" body={action.message} />
+      )}
+
+      {/* ── the offer itself ── */}
+      {quote !== null && (
+        <>
+          {Object.keys(quote.inputs).length > 0 && (
+            <Card title="Your request">
+              <ul className="divide-y divide-zinc-100">
+                {Object.entries(quote.inputs).map(([key, value]) => (
+                  <li key={key} className="flex items-baseline justify-between gap-3 px-5 py-2.5 text-[14px]">
+                    <span className="capitalize text-zinc-500">{key.replace(/_/g, ' ')}</span>
+                    <span className="font-medium text-zinc-900">{formatInputValue(value)}</span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
+
+          <Card title="How this was priced">
+            <div className="divide-y divide-zinc-100">
+              {quote.line_items.map((line) => (
+                <div key={line.line_id} className="flex items-baseline justify-between gap-4 px-5 py-3">
+                  <span className="min-w-0">
+                    <span className="block text-[14.5px] text-zinc-900">{line.name}</span>
+                    {line.unit_note !== undefined && (
+                      <span className="block font-zolofy-mono text-[12px] text-zinc-400">{line.unit_note}</span>
+                    )}
+                  </span>
+                  <span className="shrink-0 font-zolofy-mono text-[15px] tabular-nums text-zinc-900">
+                    {money(line.amount.amount_minor, line.amount.currency)}
+                  </span>
+                </div>
+              ))}
+              <div className="flex items-baseline justify-between gap-4 px-5 py-3.5">
+                <span className="text-[15px] font-medium text-zinc-950">Total</span>
+                <span className="font-zolofy-mono text-[19px] font-semibold tabular-nums text-zinc-950">
+                  {money(quote.total.amount_minor, quote.total.currency)}
+                </span>
+              </div>
+            </div>
+          </Card>
+
+          <Card title="What this offer is bound to">
+            <dl className="divide-y divide-zinc-100">
+              <Row label="Merchant" value={merchant} literal />
+              <Row label="Offer status" value={quote.status.replace(/_/g, ' ')} />
+              <Row label="Valid until" value={formatInstant(quote.expires_at)} />
+              <Row label="Contract" value={quote.contract_id} mono />
+              <Row label="Contract version" value={String(quote.contract_version)} mono />
+              {mandate !== null && (
+                <>
+                  <Row label="Mandate" value={mandate.body.mandate_id} mono />
+                  <Row label="Mandate status" value={mandate.status} />
+                  <Row label="Mandate expires" value={formatInstant(mandate.body.expires_at)} />
+                </>
+              )}
+            </dl>
+          </Card>
+        </>
+      )}
+
+      {/* ── state 2 & 3: the authorize action ── */}
+      {offered && !lapsed && hasGrant && (
+        <div className="mt-5">
+          <button
+            type="button"
+            onClick={() => void authorize()}
+            disabled={action.kind === 'authorizing'}
+            className="inline-flex h-12 w-full items-center justify-center rounded-lg px-5 text-[15px] font-medium text-white transition-opacity disabled:cursor-not-allowed disabled:opacity-60"
+            style={{ backgroundColor: ACCENT }}
+          >
+            {action.kind === 'authorizing' ? 'Authorizing…' : 'Authorize'}
+          </button>
+          <p className="mt-2 text-center text-[12.5px] leading-relaxed text-zinc-400">
+            Authorizing records that these exact terms were agreed to. It does not take payment.
+          </p>
+        </div>
+      )}
+
+      {offered && !lapsed && !hasGrant && action.kind === 'idle' && (
+        <Notice
+          tone="neutral"
+          title="This view is read-only"
+          body="This offer is open, but this link does not carry an authorization. Reopen the original link to authorize it."
+        />
+      )}
+
+      <CommerceTraceTimeline events={events} mandate={mandate} accent={ACCENT} />
+
+      <p className="mt-4 text-[12px] leading-relaxed text-zinc-400">
+        Buyer authorization records that these terms were authorized from this link. It is not a proof of identity.
+      </p>
+    </Shell>
+  );
+}
+
+function Row({
+  label, value, mono = false, literal = false,
+}: { label: string; value: string; mono?: boolean; literal?: boolean }) {
+  // `literal` marks values that are identifiers rather than prose: they are
+  // never title-cased, because "walkthrough-inn" and "Walkthrough-Inn" are not
+  // the same merchant.
+  const tone = mono
+    ? 'font-zolofy-mono text-[12.5px] text-zinc-500'
+    : `font-medium text-zinc-900${literal ? '' : ' capitalize'}`;
+  return (
+    <div className="flex items-baseline justify-between gap-4 px-5 py-2.5 text-[14px]">
+      <dt className="shrink-0 text-zinc-500">{label}</dt>
+      <dd className={`min-w-0 truncate text-right ${tone}`}>{value}</dd>
+    </div>
+  );
+}
+
+function Shell({ children, merchantId }: { children: React.ReactNode; merchantId?: string }) {
+  return (
+    <main className="min-h-dvh bg-[#FAFAF9] text-zinc-950 antialiased">
+      {merchantId !== undefined && (
+        <header className="border-b border-zinc-200 bg-white">
+          <div className="mx-auto flex max-w-2xl items-center gap-3 px-5 py-5">
+            <span
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[14px] font-semibold text-white"
+              style={{ backgroundColor: ACCENT }}
+              aria-hidden
+            >
+              {merchantId.trim().charAt(0).toUpperCase() || '?'}
+            </span>
+            <span className="min-w-0">
+              <span className="block truncate text-[16px] font-semibold tracking-[-0.01em] text-zinc-950">
+                {merchantId}
+              </span>
+              <span className="block truncate text-[12.5px] text-zinc-400">OpenCommerce offer</span>
+            </span>
+          </div>
+        </header>
+      )}
+      <div className="mx-auto max-w-2xl px-5 py-9">{children}</div>
+    </main>
+  );
+}

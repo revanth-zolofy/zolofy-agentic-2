@@ -19,6 +19,26 @@ import { getMerchant } from '../../opencommerce/_lib/store';
 import {
   consume, effectiveStatus, findESkuById, invalidate, msRemaining, recordESku, type ESku,
 } from '../../opencommerce/_lib/esku';
+import CoreSessionSurface from './_core-session-surface';
+
+/** Core Commerce Session ids are minted as `session:<uuid>`. Anything else
+ *  on this route is a browser-local E-SKU id from the legacy flow, which
+ *  keeps working untouched alongside the Core-backed surface.
+ *
+ *  The colon arrives percent-encoded in the route segment, so the id is
+ *  decoded before it is classified and before it is handed to the Core
+ *  client, which re-encodes it for the API path. */
+function decodeRouteId(id: string): string {
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return id;
+  }
+}
+
+function isCoreSessionId(id: string): boolean {
+  return id.startsWith('session:');
+}
 
 function monogram(name: string): string {
   return name.trim().charAt(0).toUpperCase() || '?';
@@ -37,6 +57,12 @@ function TimeRemaining({ ms }: { ms: number }) {
 
 export default function QuotePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
+  const resolved = decodeRouteId(id);
+  if (isCoreSessionId(resolved)) return <CoreSessionSurface sessionId={resolved} />;
+  return <LegacyESkuPage id={resolved} />;
+}
+
+function LegacyESkuPage({ id }: { id: string }) {
   const [esku, setEsku] = useState<ESku | null | undefined>(undefined);
   const [merchant, setMerchant] = useState<MerchantConfig | null>(null);
   const [now, setNow] = useState(() => Date.now());
