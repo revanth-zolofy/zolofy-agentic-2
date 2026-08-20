@@ -12,6 +12,9 @@ import {
   type ExecutionOutcomeResult,
   type IssueMandateResult,
   type MandateLifecycleResult,
+  type MandateRecord,
+  type Quote,
+  type CommerceEvent,
   type RawInputs,
   type ReserveExecutionResult,
   type ValidateMandateResult,
@@ -20,6 +23,11 @@ import { toCommerceContractV0 } from '../_lib/core-adapter';
 import type { CoreProjectionReviewRecord } from '../_lib/core-review-store';
 import type { CommerceContract } from '../_lib/types';
 import { openCommerceDatabase } from './database';
+import {
+  createSessionAuthorizationGrant,
+  verifySessionAuthorizationGrant,
+  type SessionAuthorizationGrant,
+} from './session-authorization';
 import { mockExecutionAdapter } from './execution-adapters/mock-adapter';
 import {
   PostgresContractRepository,
@@ -187,13 +195,33 @@ export async function createPublicDraftQuote(input: {
   );
 }
 
+/**
+ * The durable half of a public Session, safe to store in an operation receipt.
+ * The raw grant is deliberately absent: a replayed receipt must never be able
+ * to hand out a bearer secret.
+ */
+export type PublicCommerceSessionResult = CreateCommerceSessionResult & {
+  readonly authorization?: {
+    readonly quote_id: string;
+    readonly expires_at: string;
+  };
+};
+
+/** What the route returns: the durable result plus a one-time secret. */
+export type PublicCommerceSessionResponse = PublicCommerceSessionResult & {
+  /** Present only on the call that actually minted it. Never persisted. */
+  readonly authorization_grant?: string;
+};
+
 export async function createPublicCommerceSession(input: {
   readonly merchantId: string;
   readonly operationKey: string;
   readonly intent: string;
   readonly inputs: RawInputs;
-}): Promise<CreateCommerceSessionResult> {
-  return runDurableCoreTransaction(
+}): Promise<PublicCommerceSessionResponse> {
+  // The secret lives only in this closure, for the lifetime of this request.
+  let minted: SessionAuthorizationGrant | undefined;
+  const durable = await runDurableCoreTransaction<PublicCommerceSessionResult>(
     openCommerceDatabase(),
     input.merchantId,
     input.operationKey,
@@ -216,7 +244,7 @@ export async function createPublicCommerceSession(input: {
       resultType: 'create_commerce_session_result',
       resultReference: (result) => result.session.session_id,
     },
-    async ({ contracts, service }) => {
+    async ({ contracts, sessions, service }) => {
       const published = await contracts.getPublishedContract(input.merchantId);
       if (published === null) {
         throw new CoreHttpError(404, 'PUBLISHED_CONTRACT_NOT_FOUND', 'No authoritative published Core Contract exists for this merchant');
@@ -237,9 +265,28 @@ export async function createPublicCommerceSession(input: {
       if (result.quote_result.status === 'created' && result.quote_result.quote.status !== 'needs_merchant_review') {
         throw new CoreHttpError(500, 'QUOTE_AUTHORITY_VIOLATION', 'Public Session creation may only create needs_merchant_review Quotes');
       }
-      return result;
+
+      // A grant is only meaningful once the Session actually resolved to a
+      // Quote. An unresolved Session has nothing to authorize.
+      const quoteId = result.session.quote_id;
+      if (result.session.state !== 'open' || quoteId === undefined) return result;
+
+      const grant = createSessionAuthorizationGrant(now);
+      await sessions.armSessionAuthorization(input.merchantId, result.session.session_id, {
+        digest: grant.digest,
+        expiresAt: grant.expires_at,
+        quoteId,
+      });
+      minted = grant;
+      return {
+        ...result,
+        authorization: { quote_id: quoteId, expires_at: grant.expires_at },
+      };
     },
   );
+  // Attached outside the durable result so the secret never reaches the
+  // operation receipt. A replay runs no callback, so it carries no grant.
+  return minted === undefined ? durable : { ...durable, authorization_grant: minted.grant };
 }
 
 export async function issueCoreMandate(input: {
@@ -270,6 +317,145 @@ export async function issueCoreMandate(input: {
       operationKey: input.operationKey,
       now: Date.now(),
     }),
+  );
+}
+
+export type AuthorizeCoreSessionResult = {
+  readonly session_id: string;
+  readonly quote: Quote;
+  readonly mandate: MandateRecord;
+  readonly events: readonly CommerceEvent[];
+  readonly authorized_at: string;
+};
+
+/**
+ * The buyer authorization path: one transaction, all-or-nothing.
+ *
+ * Deliberately NOT a durable receipt operation. A receipt would replay a
+ * stored success for a repeated Idempotency-Key without re-checking the grant,
+ * which would defeat single use. The grant itself is the idempotency
+ * mechanism: it can be spent exactly once, and a second attempt fails closed.
+ *
+ * Order matters. The grant is verified and spent before any commercial
+ * decision is taken, so a caller who cannot prove they hold the secret never
+ * reaches acceptance. Everything after that runs in the same transaction, so a
+ * failure anywhere rolls the spend back and the buyer may retry.
+ */
+export async function authorizeCoreSession(input: {
+  readonly merchantId: string;
+  readonly sessionId: string;
+  readonly quoteId: string;
+  readonly grant: string;
+  readonly operationKey: string;
+  readonly ttlSeconds: number;
+}): Promise<AuthorizeCoreSessionResult> {
+  return runCoreTransaction(
+    openCommerceDatabase(),
+    input.merchantId,
+    input.operationKey,
+    async ({ sessions, service }) => {
+      const now = Date.now();
+
+      // Locks the Session row, so a concurrent redemption serializes behind
+      // this transaction instead of racing it.
+      const authorization = await sessions.lockSessionAuthorization(input.merchantId, input.sessionId);
+      if (authorization === null) {
+        throw new CoreHttpError(404, 'SESSION_NOT_FOUND', 'Session was not found');
+      }
+      if (authorization.authorized_at !== null || authorization.digest === null) {
+        throw new CoreHttpError(
+          409,
+          'AUTHORIZATION_ALREADY_USED',
+          'This Session authorization has already been used; a fresh authorization is required',
+        );
+      }
+      if (authorization.quote_id === null || authorization.expires_at === null) {
+        throw new CoreHttpError(409, 'AUTHORIZATION_NOT_ARMED', 'This Session carries no buyer authorization');
+      }
+
+      // The caller must name the Quote. An authorization is never implicit
+      // about what it is authorizing.
+      if (authorization.quote_id !== input.quoteId) {
+        throw new CoreHttpError(
+          409,
+          'AUTHORIZATION_QUOTE_MISMATCH',
+          'The authorization is bound to a different Quote; a fresh authorization is required',
+        );
+      }
+
+      const verification = verifySessionAuthorizationGrant(input.grant, authorization.digest, {
+        now,
+        expiresAt: authorization.expires_at,
+      });
+      if (!verification.valid) {
+        // A wrong secret and an unarmed Session are reported identically, so a
+        // caller cannot probe for which Sessions are authorizable.
+        if (verification.reason === 'expired') {
+          throw new CoreHttpError(
+            401,
+            'AUTHORIZATION_GRANT_EXPIRED',
+            'This authorization has expired; a fresh authorization is required',
+          );
+        }
+        throw new CoreHttpError(401, 'AUTHORIZATION_GRANT_INVALID', 'Authorization grant is not valid for this Session');
+      }
+
+      // The Session must still point at the Quote being authorized. A
+      // re-resolved or replaced Quote invalidates the authorization.
+      const session = await sessions.getSession(input.merchantId, input.sessionId);
+      if (session === null || session.state !== 'open' || session.quote_id !== input.quoteId) {
+        throw new CoreHttpError(
+          409,
+          'AUTHORIZATION_QUOTE_MISMATCH',
+          'The Session no longer resolves to the authorized Quote; a fresh authorization is required',
+        );
+      }
+
+      // Spend the grant before taking any commercial decision. Conditional on
+      // the digest still being present, so a concurrent redemption that got
+      // here first leaves this one with zero affected rows.
+      const mandateId = `mandate:${randomUUID()}`;
+      const spent = await sessions.consumeSessionAuthorization(input.merchantId, input.sessionId, {
+        digest: authorization.digest,
+        quoteId: input.quoteId,
+        mandateId,
+        authorizedAt: new Date(now).toISOString(),
+      });
+      if (!spent) {
+        throw new CoreHttpError(
+          409,
+          'AUTHORIZATION_ALREADY_USED',
+          'This Session authorization has already been used; a fresh authorization is required',
+        );
+      }
+
+      // Buyer acceptance. Refuses a Quote still awaiting merchant review, a
+      // lapsed Quote, and a Quote whose Contract has moved.
+      const accepted = await service.acceptQuote({
+        merchantId: input.merchantId,
+        quoteId: input.quoteId,
+        sessionId: input.sessionId,
+        operationKey: input.operationKey,
+        now,
+      });
+
+      const issued = await service.issueMandate({
+        merchantId: input.merchantId,
+        sessionId: input.sessionId,
+        mandateId,
+        ttlSeconds: input.ttlSeconds,
+        operationKey: input.operationKey,
+        now,
+      });
+
+      return {
+        session_id: input.sessionId,
+        quote: accepted.quote,
+        mandate: issued.mandate,
+        events: [accepted.event, ...issued.events],
+        authorized_at: new Date(now).toISOString(),
+      };
+    },
   );
 }
 

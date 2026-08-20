@@ -899,10 +899,14 @@ export class OpenCommerceService {
       issuedQuote = result.quote;
       events.push(result.event);
     }
-    if (issuedQuote.status !== 'issued') {
+    // 'accepted' is the buyer-authorized path: the Quote was issued by the
+    // merchant and then accepted, so it carries strictly more authority than a
+    // merely issued one. The needs_merchant_review auto-issue above is the
+    // legacy administrator path and is deliberately left untouched.
+    if (issuedQuote.status !== 'issued' && issuedQuote.status !== 'accepted') {
       throw new ApplicationServiceError(
         'MANDATE_BINDING_MISMATCH',
-        `Mandates require an issued Quote; received ${issuedQuote.status}`,
+        `Mandates require an issued or accepted Quote; received ${issuedQuote.status}`,
       );
     }
 

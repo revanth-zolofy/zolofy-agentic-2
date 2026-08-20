@@ -264,9 +264,21 @@ describe('PR5 Core route boundary', () => {
     const firstBody = await first.json() as {
       session: { session_id: string; state: string; quote_id: string; contract_hash: string; input_snapshot: Record<string, unknown> };
       quote_result: { status: string; quote: { quote_id: string; status: string } };
+      authorization_grant?: string;
     };
     const replayBody = await replay.json() as typeof firstBody;
-    assert.deepEqual(replayBody, firstBody);
+    // The durable result replays identically, but the one-time buyer
+    // authorization grant is deliberately not part of it: only the call that
+    // actually minted the grant carries the secret, and a replay never
+    // re-issues it.
+    const { authorization_grant: firstGrant, ...firstDurable } = firstBody;
+    const { authorization_grant: replayGrant, ...replayDurable } = replayBody;
+    assert.deepEqual(replayDurable, firstDurable);
+    assert.equal(
+      [firstGrant, replayGrant].filter((grant) => grant !== undefined).length,
+      1,
+      'exactly one of a create and its replay may carry the grant',
+    );
     assert.equal(firstBody.session.state, 'open');
     assert.equal(firstBody.quote_result.status, 'created');
     assert.equal(firstBody.quote_result.quote.status, 'needs_merchant_review');

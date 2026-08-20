@@ -49,6 +49,7 @@ export type PostgresRepositoryErrorCode =
   | 'SESSION_NOT_FOUND'
   | 'SESSION_CONTRACT_MISMATCH'
   | 'SESSION_QUOTE_MISMATCH'
+  | 'SESSION_AUTHORIZATION_INVALID'
   | 'MANDATE_INVALID'
   | 'MANDATE_NOT_FOUND'
   | 'MANDATE_IMMUTABLE'
@@ -88,6 +89,22 @@ type SessionRow = {
   readonly updated_at: Date | string;
   readonly document: unknown;
 };
+type SessionAuthorizationRow = {
+  readonly authorization_grant_digest: string | null;
+  readonly authorization_grant_expires_at: Date | string | null;
+  readonly authorization_quote_id: string | null;
+  readonly authorized_at: Date | string | null;
+  readonly authorized_mandate_id: string | null;
+};
+
+export type SessionAuthorizationState = {
+  readonly digest: string | null;
+  readonly expires_at: string | null;
+  readonly quote_id: string | null;
+  readonly authorized_at: string | null;
+  readonly authorized_mandate_id: string | null;
+};
+
 type EventRow = {
   readonly event_id: string;
   readonly merchant_id: string;
@@ -676,6 +693,103 @@ export class PostgresSessionRepository implements SessionRepository {
         ${candidate.updated_at}
       )
     `;
+  }
+
+  /**
+   * Arm the Session with a buyer authorization grant, bound to the exact Quote
+   * the Session resolved to. Only the digest is written — the secret never
+   * reaches this layer's storage.
+   */
+  async armSessionAuthorization(
+    merchantId: MerchantId,
+    sessionId: string,
+    grant: {
+      readonly digest: string;
+      readonly expiresAt: string;
+      readonly quoteId: string;
+    },
+  ): Promise<void> {
+    const rows = await this.sql<{ readonly session_id: string }[]>`
+      UPDATE opencommerce_sessions
+      SET authorization_grant_digest = ${grant.digest},
+          authorization_grant_expires_at = ${grant.expiresAt},
+          authorization_quote_id = ${grant.quoteId}
+      WHERE merchant_id = ${merchantId}
+        AND session_id = ${sessionId}
+        AND state = 'open'
+        AND quote_id = ${grant.quoteId}
+        AND authorization_grant_digest IS NULL
+        AND authorized_at IS NULL
+      RETURNING session_id
+    `;
+    if (rows[0] === undefined) {
+      throw new PostgresRepositoryError(
+        'SESSION_AUTHORIZATION_INVALID',
+        'Session is not an open, unauthorized Session bound to this exact Quote',
+      );
+    }
+  }
+
+  /**
+   * Read the armed grant under a row lock, so a concurrent redemption of the
+   * same Session serializes behind this one rather than racing it.
+   */
+  async lockSessionAuthorization(
+    merchantId: MerchantId,
+    sessionId: string,
+  ): Promise<SessionAuthorizationState | null> {
+    const rows = await this.sql<SessionAuthorizationRow[]>`
+      SELECT authorization_grant_digest,
+             authorization_grant_expires_at,
+             authorization_quote_id,
+             authorized_at,
+             authorized_mandate_id
+      FROM opencommerce_sessions
+      WHERE merchant_id = ${merchantId} AND session_id = ${sessionId}
+      LIMIT 1
+      FOR UPDATE
+    `;
+    const row = rows[0];
+    if (row === undefined) return null;
+    return {
+      digest: row.authorization_grant_digest,
+      expires_at: row.authorization_grant_expires_at === null
+        ? null
+        : new Date(row.authorization_grant_expires_at).toISOString(),
+      quote_id: row.authorization_quote_id,
+      authorized_at: row.authorized_at === null ? null : new Date(row.authorized_at).toISOString(),
+      authorized_mandate_id: row.authorized_mandate_id,
+    };
+  }
+
+  /**
+   * Spend the grant: clear the digest and stamp the redemption, conditional on
+   * the digest still being present. A caller that sees anything other than one
+   * affected row lost the race and must fail closed.
+   */
+  async consumeSessionAuthorization(
+    merchantId: MerchantId,
+    sessionId: string,
+    redemption: {
+      readonly digest: string;
+      readonly quoteId: string;
+      readonly mandateId: string;
+      readonly authorizedAt: string;
+    },
+  ): Promise<boolean> {
+    const rows = await this.sql<{ readonly session_id: string }[]>`
+      UPDATE opencommerce_sessions
+      SET authorization_grant_digest = NULL,
+          authorized_at = ${redemption.authorizedAt},
+          authorized_mandate_id = ${redemption.mandateId}
+      WHERE merchant_id = ${merchantId}
+        AND session_id = ${sessionId}
+        AND authorization_grant_digest = ${redemption.digest}
+        AND authorization_quote_id = ${redemption.quoteId}
+        AND authorized_at IS NULL
+      RETURNING session_id
+    `;
+    return rows[0] !== undefined;
   }
 
   async completeSession(merchantId: MerchantId, session: CommerceSession): Promise<void> {

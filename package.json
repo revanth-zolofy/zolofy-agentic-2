@@ -14,7 +14,7 @@
     "typecheck:core": "tsc --noEmit -p packages/opencommerce-core/tsconfig.json && tsc --noEmit -p packages/opencommerce-core/tsconfig.test.json",
     "db:opencommerce:migrate": "npx --yes tsx scripts/opencommerce-db-migrate.ts",
     "test:opencommerce:postgres": "npx --yes tsx --test app/opencommerce/_server/postgres-repositories.test.ts",
-    "test:opencommerce:api": "npx --yes tsx --test app/opencommerce/_lib/core-api-boundary.test.ts app/opencommerce/_lib/core-integration.test.ts app/opencommerce/_server/core-api-routes.test.ts app/opencommerce/_server/request-boundary.test.ts"
+    "test:opencommerce:api": "npx --yes tsx --test --test-concurrency=1 app/opencommerce/_lib/core-api-boundary.test.ts app/opencommerce/_lib/core-integration.test.ts app/opencommerce/_server/core-api-routes.test.ts app/opencommerce/_server/request-boundary.test.ts app/opencommerce/_server/session-authorization.test.ts app/opencommerce/_server/session-authorization-flow.test.ts"
   },
   "keywords": [],
   "author": "",

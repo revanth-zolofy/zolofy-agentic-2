@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 
 import { requiredServerEnvironment } from './database';
+import { isAuthorizationGrant } from './session-authorization';
 import { assertOperationKey } from './unit-of-work';
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -54,6 +55,27 @@ export function requireAdminAuthorization(request: Request): void {
   ) {
     throw new CoreHttpError(401, 'ADMIN_AUTH_REQUIRED', 'Valid OpenCommerce administrator authorization is required');
   }
+}
+
+/**
+ * Read the buyer's single-use authorization grant from the Authorization
+ * header, as `Grant <secret>`.
+ *
+ * Format is validated here so a malformed value is refused at the boundary;
+ * whether the secret is *correct* is decided later, against the stored digest,
+ * in constant time.
+ */
+export function requireSessionAuthorizationGrant(request: Request): string {
+  const authorization = request.headers.get('authorization');
+  const supplied = authorization?.startsWith('Grant ') ? authorization.slice(6) : '';
+  if (!isAuthorizationGrant(supplied)) {
+    throw new CoreHttpError(
+      401,
+      'AUTHORIZATION_GRANT_REQUIRED',
+      'A buyer authorization grant is required as "Authorization: Grant <grant>"',
+    );
+  }
+  return supplied;
 }
 
 export async function readJsonBody(request: Request): Promise<unknown> {
@@ -136,7 +158,26 @@ export function validateRawInputs(value: unknown): Record<string, string | numbe
   return result;
 }
 
+const EXPLICIT_STATUS: Readonly<Record<string, number>> = Object.freeze({
+  // Buyer-authorization outcomes, mapped explicitly so they never fall through
+  // the pattern rules below to a misleading 500.
+  AUTHORIZATION_GRANT_REQUIRED: 401,
+  AUTHORIZATION_GRANT_INVALID: 401,
+  AUTHORIZATION_GRANT_EXPIRED: 401,
+  AUTHORIZATION_ALREADY_USED: 409,
+  AUTHORIZATION_NOT_ARMED: 409,
+  AUTHORIZATION_QUOTE_MISMATCH: 409,
+  SESSION_AUTHORIZATION_INVALID: 409,
+  QUOTE_EXPIRED: 409,
+  // Reachable for the first time through buyer authorization; without an
+  // explicit mapping it would fall through to a misleading 500.
+  CONTRACT_CHANGED: 409,
+  MERCHANT_APPROVAL_REQUIRED: 409,
+});
+
 function statusForCode(code: string): number {
+  const explicit = EXPLICIT_STATUS[code];
+  if (explicit !== undefined) return explicit;
   if (/NOT_FOUND/.test(code)) return 404;
   if (
     code === 'MANDATE_NOT_ACTIVE' ||
