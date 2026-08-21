@@ -198,9 +198,13 @@ async function authorize(
   grant: string | null,
   quoteId: string | undefined,
   operationKey?: string,
+  ttlSeconds?: number,
 ) {
+  const body = quoteId === undefined
+    ? {}
+    : { quote_id: quoteId, ...(ttlSeconds === undefined ? {} : { ttl_seconds: ttlSeconds }) };
   return authorizeRoute(
-    authorizeRequest(sessionId, grant, quoteId === undefined ? {} : { quote_id: quoteId }, operationKey),
+    authorizeRequest(sessionId, grant, body, operationKey),
     { params: Promise.resolve({ merchantId: MERCHANT, sessionId }) },
   );
 }
@@ -955,22 +959,77 @@ describe('lifecycle of a buyer-authorized Mandate', () => {
   });
 
   it('fails validation and execution once the Mandate has expired', async () => {
-    const { sessionId, mandate } = await authorizedMandate('session:expired-mandate');
+    // The Mandate is issued with a one-second TTL and allowed to lapse for
+    // real. Aging it by rewriting stored timestamps would break the body
+    // digest, and the digest check fires first — so such a test would still
+    // pass with expiry checking removed entirely, proving nothing about expiry.
+    const { session, quoteId, grant } = await authorizableSession('session:expired-mandate');
+    const sessionId = session.session.session_id;
+    const authorized = await authorize(sessionId, grant, quoteId, 'authorize:expired', 1);
+    assert.equal(authorized.status, 200);
+    const mandateId = ((await authorized.json()) as { mandate: { body: { mandate_id: string } } }).mandate.body.mandate_id;
+
+    const validateNow = async () => {
+      const response = await validateMandateRoute(
+        new Request('http://test/validate', { method: 'POST' }),
+        { params: Promise.resolve({ merchantId: MERCHANT, sessionId, mandateId }) },
+      );
+      return await response.json() as { valid: boolean; reason?: string };
+    };
+
+    // Valid while it lives — otherwise the assertion below proves nothing.
+    assert.equal((await validateNow()).valid, true, 'the Mandate must be valid before its TTL elapses');
+
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+
+    const lapsed = await validateNow();
+    assert.equal(lapsed.valid, false);
+    assert.equal(lapsed.reason, 'expired', 'it must be refused for expiry, not for some other reason');
+
+    const executed = await executeRequest(sessionId, mandateId, 'execute:expired:1');
+    assert.equal(executed.status, 409);
+    assert.equal(await errorCode(executed), 'MANDATE_NOT_ACTIVE');
+
+    const attempts = await sql<{ count: number }[]>`
+      SELECT count(*)::integer AS count FROM opencommerce_executions WHERE merchant_id = ${MERCHANT}
+    `;
+    assert.equal(attempts[0]?.count, 0, 'an expired Mandate must never reserve an attempt');
+
+    // Lazy expiry materialises the terminal state and records it.
+    const stored = await sql<{ status: string }[]>`
+      SELECT status FROM opencommerce_mandates WHERE merchant_id = ${MERCHANT} AND mandate_id = ${mandateId}
+    `;
+    assert.equal(stored[0]?.status, 'expired');
+    const trace = await getSessionTraceRoute(
+      new Request('http://test/trace'),
+      { params: Promise.resolve({ merchantId: MERCHANT, sessionId }) },
+    );
+    const types = (await trace.json() as { events: readonly { type: string }[] }).events.map((e) => e.type);
+    assert.ok(types.includes('mandate_expired'), 'expiry is a state change and must appear in the trace');
+  });
+
+  it('rejects a Mandate whose stored body has been tampered with', async () => {
+    // Separate concern from expiry: if the persisted body is edited, the
+    // digest no longer matches what the merchant signed and the Mandate must
+    // fail closed regardless of its timestamps.
+    const { sessionId, mandate } = await authorizedMandate('session:tampered-mandate');
     await expireMandate(mandate.body.mandate_id);
 
     const validated = await validateMandateRoute(
       new Request('http://test/validate', { method: 'POST' }),
       { params: Promise.resolve({ merchantId: MERCHANT, sessionId, mandateId: mandate.body.mandate_id }) },
     );
-    assert.equal((await validated.json() as { valid: boolean }).valid, false);
+    const result = await validated.json() as { valid: boolean; reason?: string };
+    assert.equal(result.valid, false);
+    assert.equal(result.reason, 'body_digest_mismatch');
 
-    const executed = await executeRequest(sessionId, mandate.body.mandate_id, 'execute:expired:1');
+    const executed = await executeRequest(sessionId, mandate.body.mandate_id, 'execute:tampered:1');
     assert.equal(executed.status, 409);
 
     const attempts = await sql<{ count: number }[]>`
       SELECT count(*)::integer AS count FROM opencommerce_executions WHERE merchant_id = ${MERCHANT}
     `;
-    assert.equal(attempts[0]?.count, 0, 'an expired Mandate must never reserve an attempt');
+    assert.equal(attempts[0]?.count, 0, 'a tampered Mandate must never reserve an attempt');
   });
 
   it('fails execution once the Mandate has been revoked', async () => {
