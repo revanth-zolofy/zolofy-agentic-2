@@ -1,0 +1,54 @@
+# Files excluded from Vercel deployment uploads.
+#
+# NOTE: when this file exists it replaces .gitignore-based filtering for
+# uploads, so everything that must not ship is listed explicitly here.
+
+# ── secrets and key material ──
+.env
+.env.*
+*.pem
+*.key
+merchant_private_key.pem
+
+# ── local tooling and agent artifacts ──
+.claude/
+.agents/
+.hermes/
+.mcp.json
+.tmp/
+.convex/
+skills-lock.json
+
+# ── research and scratch material ──
+*.pdf
+deep-research-report.md
+design-brief.md
+IDEA.md
+DESIGN.md
+ARCHITECTURE.md
+CONTRIBUTING.md
+
+# ── build artifacts and dependencies ──
+node_modules/
+.next/
+out/
+build/
+coverage/
+tsconfig.tsbuildinfo
+*.log
+
+# ── version control ──
+.git/
+.gitignore
+
+# ── local setup scripts (Windows/WSL helpers, not used by the build) ──
+*.ps1
+*.bat
+*.sh
+migrate-to-wsl.sh
+wsl-setup.sh
+
+# ── tests: not needed at runtime ──
+**/*.test.ts
+**/*.test.tsx
+packages/opencommerce-core/test/
