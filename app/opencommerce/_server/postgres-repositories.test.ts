@@ -27,9 +27,9 @@ import {
   PostgresSessionRepository,
 } from './postgres-repositories';
 import { operationFingerprint, runCoreTransaction, runDurableCoreTransaction } from './unit-of-work';
+import { requireTestDatabaseUrl } from './test-database';
 
-const databaseUrl = process.env.OPENCOMMERCE_TEST_DATABASE_URL;
-if (!databaseUrl) throw new Error('OPENCOMMERCE_TEST_DATABASE_URL is required');
+const databaseUrl = requireTestDatabaseUrl();
 
 const extracted = (reviewStatus: FieldProvenance['reviewStatus']): FieldProvenance => ({
   sourceUrl: 'https://example.test/rates',
@@ -213,7 +213,7 @@ before(async () => {
 });
 
 beforeEach(async () => {
-  await sql`TRUNCATE opencommerce_operations, opencommerce_events, opencommerce_executions, opencommerce_mandates, opencommerce_sessions, opencommerce_quotes, opencommerce_contracts, opencommerce_merchants RESTART IDENTITY CASCADE`;
+  await sql`TRUNCATE opencommerce_merchant_assets, opencommerce_merchant_profiles, opencommerce_operations, opencommerce_events, opencommerce_executions, opencommerce_mandates, opencommerce_sessions, opencommerce_quotes, opencommerce_contracts, opencommerce_merchants RESTART IDENTITY CASCADE`;
 });
 
 after(async () => {
@@ -1560,7 +1560,7 @@ describe('PR5 PostgreSQL persistence', { concurrency: false }, () => {
       ["line sum mismatch", "document = jsonb_set(document, '{line_items,0,amount,amount_minor}', to_jsonb(((document #>> '{line_items,0,amount,amount_minor}')::bigint) + 1), false)"],
     ] as const;
     for (const [label, assignment] of mutations) {
-      await sql`TRUNCATE opencommerce_operations, opencommerce_events, opencommerce_executions, opencommerce_mandates, opencommerce_sessions, opencommerce_quotes, opencommerce_contracts, opencommerce_merchants RESTART IDENTITY CASCADE`;
+      await sql`TRUNCATE opencommerce_merchant_assets, opencommerce_merchant_profiles, opencommerce_operations, opencommerce_events, opencommerce_executions, opencommerce_mandates, opencommerce_sessions, opencommerce_quotes, opencommerce_contracts, opencommerce_merchants RESTART IDENTITY CASCADE`;
       await createPersistedQuote(`create:hostile:${label.replaceAll(' ', '-')}`, 'quote:hostile');
       await sql.unsafe(`UPDATE opencommerce_quotes SET ${assignment} WHERE merchant_id = 'demo-hotel' AND quote_id = 'quote:hostile'`);
       await assert.rejects(

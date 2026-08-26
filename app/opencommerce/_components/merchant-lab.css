@@ -1,0 +1,333 @@
+/* ------------------------------------------------------------------ */
+/*  Merchant Lab — form primitives layered on the shared light theme    */
+/*  tokens (app/walkthrough/theme.css). This file adds only what an      */
+/*  editing surface needs beyond that: inputs, selects, repeater rows    */
+/*  and section scaffolding. Colour, type scale, panels, chips and       */
+/*  buttons are the same tokens the walkthrough and homepage already     */
+/*  use, so the three surfaces read as one product.                      */
+/*                                                                     */
+/*  This is an operational interface, not a marketing page: no reveal-   */
+/*  on-scroll, no decorative motion. The only transitions here are       */
+/*  state feedback — saved, publishing, a value that just changed.       */
+/* ------------------------------------------------------------------ */
+
+.wt-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.wt-field__label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--wt-text-3);
+}
+
+.wt-input,
+.wt-select {
+  height: 36px;
+  padding-inline: 10px;
+  border: 1px solid var(--wt-border-2);
+  border-radius: var(--wt-r-sm);
+  background: #FFFFFF;
+  font-size: 13px;
+  color: var(--wt-text);
+  transition: border-color 120ms var(--wt-ease), box-shadow 120ms var(--wt-ease);
+}
+.wt-input:focus,
+.wt-select:focus {
+  outline: none;
+  border-color: var(--wt-accent-ink);
+  box-shadow: 0 0 0 3px var(--wt-accent-soft);
+}
+.wt-input::placeholder { color: var(--wt-text-4); }
+.wt-input:disabled,
+.wt-select:disabled { background: var(--wt-bg-2); color: var(--wt-text-4); cursor: not-allowed; }
+
+.wt-input--mono {
+  font-family: var(--font-zolofy-mono), ui-monospace, "SF Mono", Menlo, monospace;
+  font-feature-settings: "tnum" 1;
+}
+
+.wt-input--sm { height: 30px; font-size: 12px; padding-inline: 8px; }
+
+/* A field whose value just changed (e.g. after a bootstrap or reload). */
+@keyframes wt-field-flash {
+  0%   { box-shadow: 0 0 0 3px var(--wt-accent-soft-strong); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+.wt-field--flash .wt-input,
+.wt-field--flash .wt-select { animation: wt-field-flash 900ms var(--wt-ease) both; }
+
+/* ── section scaffolding ── */
+
+.wt-lab-section {
+  border: 1px solid var(--wt-border-2);
+  border-radius: var(--wt-r-lg);
+  background: #FFFFFF;
+  box-shadow: var(--wt-shadow-sm);
+}
+
+.wt-lab-section__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--wt-border);
+  background: var(--wt-bg-2);
+  border-radius: calc(var(--wt-r-lg) - 1px) calc(var(--wt-r-lg) - 1px) 0 0;
+}
+
+.wt-lab-section__title { font-size: 13.5px; font-weight: 650; color: var(--wt-text); }
+.wt-lab-section__hint { font-size: 12px; color: var(--wt-text-3); max-width: 60ch; }
+
+.wt-lab-section__body { padding: 16px 18px; }
+
+/* ── repeater rows (offerings, inputs, pricing rules, rules) ── */
+
+.wt-row {
+  border: 1px solid var(--wt-border);
+  border-radius: var(--wt-r);
+  padding: 12px 14px;
+  background: var(--wt-bg-2);
+}
+.wt-row + .wt-row { margin-top: 10px; }
+
+.wt-row__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.wt-row__title { font-size: 12.5px; font-weight: 600; color: var(--wt-text-2); }
+
+.wt-grid {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+
+.wt-remove-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--wt-execution);
+  padding: 4px 8px;
+  border-radius: var(--wt-r-sm);
+  transition: background-color 120ms var(--wt-ease);
+}
+.wt-remove-btn:hover { background: #FFF3E0; }
+
+.wt-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--wt-accent-ink);
+  padding: 6px 10px;
+  border: 1px dashed var(--wt-accent-border);
+  border-radius: var(--wt-r-sm);
+  transition: background-color 120ms var(--wt-ease), border-color 120ms var(--wt-ease);
+}
+.wt-add-btn:hover { background: var(--wt-accent-soft); border-style: solid; }
+
+/* ── policy / system chips ── */
+
+.wt-policy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px dashed var(--wt-border-2);
+  border-radius: var(--wt-r);
+  background: var(--wt-bg-2);
+}
+.wt-policy__label { font-size: 12.5px; color: var(--wt-text-2); }
+.wt-policy__value { font-family: var(--font-zolofy-mono), ui-monospace, monospace; font-size: 12.5px; color: var(--wt-text); }
+
+/* ── notices ── */
+
+.wt-notice { border-radius: var(--wt-r); padding: 10px 14px; font-size: 12.5px; line-height: 1.5; }
+.wt-notice--ok { background: #EAF7EE; color: #0F5A2C; border: 1px solid #B9E6C6; }
+.wt-notice--warn { background: #FFF3E0; color: #7A4200; border: 1px solid #F3D19E; }
+.wt-notice--error { background: #FDECEC; color: #8A1F1F; border: 1px solid #F3B9B9; }
+
+/* ── validation issue list ── */
+
+.wt-issues { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.wt-issues li {
+  font-family: var(--font-zolofy-mono), ui-monospace, monospace;
+  font-size: 11.5px;
+  color: #8A1F1F;
+}
+.wt-issues li b { color: var(--wt-text-3); font-weight: 600; }
+
+/* ── the action bar ───────────────────────────────────────────────────
+
+   Save and Publish are the two things a merchant came here to do, and the
+   form beneath them is long enough that a static bar puts both offscreen
+   for most of the session. Sticking it under the page nav keeps the
+   primary actions reachable from anywhere in the document, and keeps the
+   draft-state chips visible while editing -- which is the answer to "did
+   that save?" without scrolling to find out.
+
+   Translucent rather than opaque so content reads as passing beneath a
+   floating layer rather than disappearing under a solid strip. */
+.wt-actionbar {
+  position: sticky;
+  top: 52px;                    /* directly below the page nav */
+  z-index: 30;
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(16px) saturate(180%);
+}
+
+/* A soft edge only where the bar actually overlaps content -- a hard 1px
+   rule would read as a divider even when nothing is scrolled under it. */
+.wt-actionbar::after {
+  content: '';
+  position: absolute;
+  left: 0; right: 0; top: 100%;
+  height: 12px;
+  background: linear-gradient(to bottom, rgba(15, 18, 22, 0.05), transparent);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .wt-actionbar { background: #FFFFFF; backdrop-filter: none; }
+}
+
+/* ── image upload ─────────────────────────────────────────────────────
+
+   Upload is the primary path and the drop zone is the largest target, so
+   the control reads as "put a picture here" rather than "fill in a field".
+   The URL input is disclosed behind a text button: still one click away
+   for a merchant who hosts their own assets, but no longer the first
+   thing anyone has to deal with. */
+
+.wt-media {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.wt-media__zone {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  border: 1px dashed var(--wt-border-3);
+  border-radius: var(--wt-r);
+  background: var(--wt-bg-2);
+  overflow: hidden;
+  /* Colour and shadow only: the zone must not resize under the pointer,
+     which would shift the layout of every field beneath it. */
+  transition: border-color 120ms var(--wt-ease), background-color 120ms var(--wt-ease),
+              box-shadow 120ms var(--wt-ease);
+}
+.wt-media__zone[data-aspect='square'] { aspect-ratio: 1 / 1; max-width: 152px; }
+.wt-media__zone[data-aspect='wide']   { aspect-ratio: 16 / 9; max-width: 320px; }
+/* The cover is cropped to 3:1 on the buyer surface, so it previews at
+   3:1 here -- a merchant should see the crop they are being told to
+   design for, not discover it after publishing. */
+.wt-media__zone[data-aspect='banner'] { aspect-ratio: 3 / 1; max-width: 420px; }
+
+/* A filled zone is no longer an invitation, so it stops looking like one. */
+.wt-media__zone--filled { border-style: solid; border-color: var(--wt-border-2); }
+
+/* Feedback the instant a file is over the target, not on drop. */
+.wt-media__zone--over {
+  border-color: var(--wt-accent-border);
+  background: var(--wt-accent-soft);
+  box-shadow: 0 0 0 3px var(--wt-accent-glow);
+}
+
+.wt-media__preview { width: 100%; height: 100%; object-fit: cover; display: block; }
+.wt-media__empty { color: var(--wt-text-4); display: grid; place-items: center; }
+
+/* The file input covers the whole zone so the entire surface is clickable
+   and keyboard-focusable, without a second control to keep in sync. */
+.wt-media__file {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.wt-media__file:disabled { cursor: default; }
+.wt-media__file:focus-visible + *,
+.wt-media__zone:has(.wt-media__file:focus-visible) {
+  outline: 2px solid var(--wt-accent-ink);
+  outline-offset: 2px;
+}
+
+/* Continuous status while bytes are in flight -- an upload that only
+   reports at the end reads as a frozen interface. */
+.wt-media__busy {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(3px);
+  font-size: 12px;
+  color: var(--wt-text-2);
+}
+.wt-media__spinner {
+  width: 14px; height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--wt-border-3);
+  border-top-color: var(--wt-accent-ink);
+  animation: wt-spin 620ms linear infinite;
+}
+@keyframes wt-spin { to { transform: rotate(360deg); } }
+
+.wt-media__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+.wt-media__disclose {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: 11.5px;
+  color: var(--wt-text-4);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.wt-media__disclose:hover { color: var(--wt-text-2); }
+
+.wt-media__hint {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--wt-text-4);
+  max-width: 46ch;
+}
+.wt-media__hint--error { color: var(--wt-execution); }
+
+/* Named for this control rather than reusing `--sm`, which theme.css
+   already defines at a different height; two definitions of one modifier
+   is a collision waiting to be debugged. */
+.wt-media__btn { height: 28px; padding-inline: 10px; font-size: 12px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wt-media__spinner { animation-duration: 2s; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .wt-media__busy { background: #FFFFFF; backdrop-filter: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wt-field--flash .wt-input,
+  .wt-field--flash .wt-select { animation: none; }
+}

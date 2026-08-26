@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as _trustedServer from "../_trustedServer.js";
 import type * as merchantProducts from "../merchantProducts.js";
 import type * as seedCatalog from "../seedCatalog.js";
 import type * as ucp from "../ucp.js";
@@ -19,6 +20,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  _trustedServer: typeof _trustedServer;
   merchantProducts: typeof merchantProducts;
   seedCatalog: typeof seedCatalog;
   ucp: typeof ucp;

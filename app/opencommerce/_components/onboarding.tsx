@@ -12,14 +12,15 @@
 /* ------------------------------------------------------------------ */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type {
-  CrawlJobStatus, ImportResult, MappedPage, MerchantConfig, Offering, ProvenanceConfidence,
+  CommerceContract, CrawlJobStatus, ImportResult, MappedPage, MerchantConfig, Offering, ProvenanceConfidence,
 } from '../_lib/types';
 import { slugify } from '../_lib/types';
 import { curatedFallbackFor, starterImport } from '../_lib/importers';
-import { createMerchant, slugTaken } from '../_lib/store';
+import { draftDocumentFromLegacyContract, isEmptyDocument } from '../_lib/draft-import';
+import { CoreAdapterError } from '../_lib/core-adapter';
+import { CoreApiError, getMerchantLabWorkspace, saveMerchantLabDraft } from '../_lib/core-api-client';
 import ResolutionPreview from './resolution-preview';
 
 function cls(...items: Array<string | false | undefined>) {
@@ -54,6 +55,8 @@ const WEBSITE_AGENT_BENEFITS = [
 
 const MAX_PAGES = 10;
 const KEY_STORAGE = 'oc_import_key';
+/** One-shot handover note for the Merchant Lab, read and cleared on arrival. */
+export const IMPORT_NOTE_STORAGE = 'oc_import_note';
 
 /* ── API client (auth key travels in a header; responses carry no markdown) ── */
 
@@ -146,6 +149,12 @@ export default function MerchantOnboarding() {
   const [excluded, setExcluded] = useState<Record<string, boolean>>({});
 
   const [error, setError] = useState<string | null>(null);
+  /* Writing the compiled import into the merchant's server-side draft is a
+   * merchant-control mutation, so it uses the same administrator gate every
+   * other draft write does. Held in component state only — never persisted. */
+  const [adminPassword, setAdminPassword] = useState('');
+  const [createFlowKey, setCreateFlowKey] = useState('');
+  const [creating, setCreating] = useState(false);
   const cancelled = useRef(false);
   const router = useRouter();
 
@@ -258,20 +267,41 @@ export default function MerchantOnboarding() {
     acceptResult(starterImport(url));
   }
 
-  function doCreate() {
+  /**
+   * Land the onboarding result in the SERVER-BACKED authoring draft.
+   *
+   * Website import and manual setup now finish the same way: the merchant
+   * ends up in the persisted Merchant Lab at /opencommerce/[slug], with
+   * nothing published and nothing stored in this browser. The compiled
+   * import is written into the merchant's draft through the same
+   * PUT /draft the Lab itself uses, so there is exactly one authoring
+   * model and exactly one place a draft lives.
+   */
+  async function doCreate() {
     setError(null);
-    if (!imported) return;
+    if (!imported || creating) return;
     const finalSlug = slugify(effectiveSlug);
-    const finalName = name.trim() || imported.name || finalSlug;
     if (!finalSlug) { setError('A workspace address is required.'); return; }
-    if (slugTaken(finalSlug)) { setError(`A workspace named “${finalSlug}” already exists. Choose another name.`); return; }
+
+    /* Manual setup carries no imported commerce at all — there is nothing
+     * to write. The Lab bootstraps an empty draft on first open, so this is
+     * just navigation, and it needs no administrator authorization. */
+    if (imported.kind === 'starter') {
+      router.push(`/app/${finalSlug}`);
+      return;
+    }
+
+    const flowKey = createFlowKey || (imported.flows?.length === 1 ? imported.flows[0]!.key : '');
+    if (!flowKey) { setError('Select which buyer flow this import defines.'); return; }
+    if (!adminPassword) { setError('The server administrator password is required to save a draft.'); return; }
 
     const offeringTypes = imported.offeringTypes.filter((t) => enabledTypes[t.key]);
     const typeKeys = new Set(offeringTypes.map((t) => t.key));
     const offerings = imported.offerings.filter((o) => typeKeys.has(o.type) && !excluded[o.id]);
+    const now = new Date().toISOString();
     const config: MerchantConfig = {
       slug: finalSlug,
-      name: finalName,
+      name: name.trim() || imported.name || finalSlug,
       websiteUrl: url.trim() || undefined,
       location: imported.location,
       currency: imported.currency,
@@ -279,18 +309,69 @@ export default function MerchantOnboarding() {
       disclaimer: imported.disclaimer,
       offeringTypes,
       namespaces: { sessions: `ocs_${finalSlug}`, traces: `trc_${finalSlug}` },
-      source:
-        imported.kind === 'starter' ? 'starter_template' :
-        imported.kind === 'curated_fallback' ? 'curated_import' : 'website_import',
-      createdAt: new Date().toISOString(),
+      source: imported.kind === 'curated_fallback' ? 'curated_import' : 'website_import',
+      createdAt: now,
       theme: imported.theme,
       flows: imported.flows,
       provenance: imported.merchantProvenance,
     };
-    createMerchant(config, offerings);
-    /* the draft runtime shares the slug — it resolves the moment the merchant
-     * record exists, and stays unpublished until explicitly approved */
-    router.push(`/opencommerce/${finalSlug}`);
+    /* Built in memory only, purely as the adapter's input shape. Nothing
+     * here is written to localStorage. */
+    const legacyContract: CommerceContract = {
+      merchantSlug: finalSlug,
+      channel: 'draft',
+      version: 1,
+      updatedAt: now,
+      merchant: config,
+      offerings,
+    };
+
+    setCreating(true);
+    try {
+      const workspace = await getMerchantLabWorkspace(finalSlug, adminPassword);
+      if (!isEmptyDocument(workspace.draft.document)) {
+        setError(
+          `A workspace already exists at “${finalSlug}” and has content. `
+            + 'Open it instead, or choose another address — this import will not overwrite it.',
+        );
+        return;
+      }
+      const projected = await draftDocumentFromLegacyContract(legacyContract, {
+        flowKey,
+        contractId: workspace.draft.contract_id,
+      });
+      await saveMerchantLabDraft(
+        finalSlug,
+        workspace.draft.draft_id,
+        workspace.draft.revision,
+        projected.document,
+        adminPassword,
+        { idempotencyKey: `onboarding:${workspace.draft.draft_id}:${workspace.draft.revision}` },
+      );
+      if (projected.droppedKeywordRanking.length > 0) {
+        /* Told, not hidden: the merchant sees this before they ever reach
+         * the Publish button, and can set selection explicitly in the Lab. */
+        try {
+          window.sessionStorage.setItem(
+            IMPORT_NOTE_STORAGE,
+            `Keyword ranking was removed from ${projected.droppedKeywordRanking.join(', ')}. `
+              + 'Your contract selects the lowest matching price instead — buyer wording cannot '
+              + 'influence which offering wins.',
+          );
+        } catch { /* a note is not worth failing the import over */ }
+      }
+      router.push(`/app/${finalSlug}`);
+    } catch (failure) {
+      setError(
+        failure instanceof CoreAdapterError
+          ? `This import uses commerce Core cannot represent exactly: ${failure.message}`
+          : failure instanceof CoreApiError
+            ? failure.message
+            : failure instanceof Error ? failure.message : 'The workspace could not be created.',
+      );
+    } finally {
+      setCreating(false);
+    }
   }
 
   const importCounts = useMemo(() => {
@@ -508,12 +589,13 @@ export default function MerchantOnboarding() {
                 Build from my business
               </button>
             </form>
-            <Link
-              href="/merchant-lab"
+            <button
+              type="button"
+              onClick={() => setOpen(true)}
               className="mt-6 inline-flex min-h-11 items-center text-[14px] font-medium text-zinc-600 underline decoration-zinc-300 underline-offset-4 transition-colors hover:text-zinc-950 hover:decoration-zinc-950"
             >
-              Explore Merchant Lab
-            </Link>
+              Set up manually
+            </button>
           </div>
         </section>
       </div>
@@ -606,6 +688,9 @@ export default function MerchantOnboarding() {
                   Set up manually instead
                 </button>
               </div>
+              <p className="mt-2 text-[11.5px] text-zinc-400">
+                No access key required to set up manually.
+              </p>
             </div>
           )}
 
@@ -815,18 +900,55 @@ export default function MerchantOnboarding() {
               <p className="mt-1 text-[12.5px] text-zinc-500">We will set up, in one step:</p>
               <ul className="mt-3 space-y-1.5 text-[12.5px] text-zinc-600">
                 {[
-                  'a draft Commerce Contract with everything we compiled',
+                  'a saved draft Commerce Contract, stored on the server',
                   `${Object.values(enabledTypes).filter(Boolean).length} offering categories you can edit and extend`,
-                  'a private runtime to resolve buyer intent against your rules',
-                  'nothing published until you approve it',
+                  'the same workspace on every browser and device',
+                  'nothing published until you review it and approve it',
                 ].map((li) => (
                   <li key={li} className="flex gap-2"><span className="text-zinc-300">→</span>{li}</li>
                 ))}
               </ul>
+
+              {imported.kind !== 'starter' && (
+                <div className="mt-4 space-y-3">
+                  {(imported.flows?.length ?? 0) !== 1 && (
+                    <label className="block">
+                      <span className="mb-1 block text-[12px] font-medium text-zinc-700">Buyer flow</span>
+                      <select className={INPUT} value={createFlowKey}
+                        onChange={(e) => setCreateFlowKey(e.target.value)}>
+                        <option value="">Select the exact flow…</option>
+                        {(imported.flows ?? []).map((f) => (
+                          <option key={f.key} value={f.key}>{f.label}</option>
+                        ))}
+                      </select>
+                      <span className="mt-1 block text-[11.5px] text-zinc-400">
+                        A contract is defined per buyer flow. This is never guessed.
+                      </span>
+                    </label>
+                  )}
+                  <label className="block">
+                    <span className="mb-1 block text-[12px] font-medium text-zinc-700">
+                      Server administrator password
+                    </span>
+                    <input className={INPUT} type="password" autoComplete="current-password"
+                      value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)}
+                      placeholder="Required to save the draft" />
+                    <span className="mt-1 block text-[11.5px] text-zinc-400">
+                      Saving a draft is a merchant-control action, so it uses the same
+                      authorization as every other change to your contract.
+                    </span>
+                  </label>
+                </div>
+              )}
+
               {error && <p className="mt-3 text-[12px] text-red-600">{error}</p>}
               <div className="mt-4 flex gap-2">
-                <button type="button" onClick={() => setStep(4)} className={BTN_SECONDARY}>Back</button>
-                <button type="button" onClick={doCreate} className={BTN_PRIMARY}>Create workspace</button>
+                <button type="button" onClick={() => setStep(4)} className={BTN_SECONDARY} disabled={creating}>
+                  Back
+                </button>
+                <button type="button" onClick={() => void doCreate()} className={BTN_PRIMARY} disabled={creating}>
+                  {creating ? 'Creating workspace…' : 'Create workspace'}
+                </button>
               </div>
             </div>
           )}

@@ -21,10 +21,10 @@ import type { CommerceContract, FieldProvenance } from '../_lib/types';
 import { createOpenCommerceDatabase } from './database';
 import { applyOpenCommerceMigrations } from './migrations';
 import { PostgresContractRepository } from './postgres-repositories';
+import { requireTestDatabaseUrl } from './test-database';
 
-const databaseUrl = process.env.OPENCOMMERCE_TEST_DATABASE_URL;
+const databaseUrl = requireTestDatabaseUrl();
 const adminPassword = process.env.OC_CORE_ADMIN_PASSWORD;
-if (!databaseUrl) throw new Error('OPENCOMMERCE_TEST_DATABASE_URL is required');
 if (!adminPassword) throw new Error('OC_CORE_ADMIN_PASSWORD is required');
 const sql = createOpenCommerceDatabase(databaseUrl, { max: 6 });
 
@@ -119,7 +119,7 @@ before(async () => {
 });
 
 beforeEach(async () => {
-  await sql`TRUNCATE opencommerce_operations, opencommerce_events, opencommerce_executions, opencommerce_mandates, opencommerce_sessions, opencommerce_quotes, opencommerce_contracts, opencommerce_merchants RESTART IDENTITY CASCADE`;
+  await sql`TRUNCATE opencommerce_merchant_assets, opencommerce_merchant_profiles, opencommerce_operations, opencommerce_events, opencommerce_executions, opencommerce_mandates, opencommerce_sessions, opencommerce_quotes, opencommerce_contracts, opencommerce_merchants RESTART IDENTITY CASCADE`;
 });
 
 after(async () => {

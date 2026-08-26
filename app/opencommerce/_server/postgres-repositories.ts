@@ -24,6 +24,11 @@ import {
   type ExecutionAttempt,
   type ExecutionRepository,
 } from '../../../packages/opencommerce-core/src/index';
+import type { MerchantLabDraftDocument } from '../_lib/draft-schema';
+import {
+  parseMerchantProfile,
+  type MerchantProfileDocument,
+} from '../_lib/merchant-profile';
 import type { OpenCommerceQueryable } from './database';
 import {
   loadStoredEvent,
@@ -60,6 +65,10 @@ export type PostgresRepositoryErrorCode =
   | 'EXECUTION_OPEN_CONFLICT'
   | 'EVENT_INVALID'
   | 'EVENT_ID_CONFLICT'
+  | 'DRAFT_NOT_FOUND'
+  | 'DRAFT_REVISION_CONFLICT'
+  | 'DRAFT_ALREADY_OPEN'
+  | 'MERCHANT_PROFILE_UNAVAILABLE'
   | 'STORAGE_CORRUPT';
 
 export class PostgresRepositoryError extends Error {
@@ -179,7 +188,7 @@ function sameCanonical(left: unknown, right: unknown): boolean {
   return canonicalize(left) === canonicalize(right);
 }
 
-async function ensureMerchant(sql: OpenCommerceQueryable, merchantId: string): Promise<void> {
+export async function ensureMerchant(sql: OpenCommerceQueryable, merchantId: string): Promise<void> {
   await sql`
     INSERT INTO opencommerce_merchants (merchant_id)
     VALUES (${merchantId})
@@ -1286,5 +1295,328 @@ export class PostgresEventRepository implements EventRepository {
       ORDER BY event_sequence
     `;
     return rows.map((row) => eventFromRow(row, merchantId));
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Merchant Lab authoring drafts.                                     */
+/*                                                                     */
+/*  Deliberately NOT a Core domain repository: a draft carries no       */
+/*  runtime authority, so it does not implement one of Core's ports and */
+/*  is never touched by OpenCommerceService. It becomes commerce only   */
+/*  by being compiled and published into a real, immutable Contract     */
+/*  row through PostgresContractRepository -- the same repository and   */
+/*  the same publish() method every other publication path already      */
+/*  uses.                                                                */
+/* ------------------------------------------------------------------ */
+
+export type MerchantLabDraftStatus = 'open' | 'published' | 'abandoned';
+
+export type MerchantLabDraftRecord = {
+  readonly merchant_id: string;
+  readonly draft_id: string;
+  readonly contract_id: string;
+  readonly base_version: number | null;
+  readonly base_contract_hash: string | null;
+  readonly document: MerchantLabDraftDocument;
+  readonly revision: number;
+  readonly status: MerchantLabDraftStatus;
+  readonly published_version: number | null;
+  readonly published_at: string | null;
+  readonly created_at: string;
+  readonly updated_at: string;
+};
+
+type DraftRow = {
+  readonly merchant_id: string;
+  readonly draft_id: string;
+  readonly contract_id: string;
+  readonly base_version: number | null;
+  readonly base_contract_hash: string | null;
+  readonly document: unknown;
+  readonly revision: number;
+  readonly status: string;
+  readonly published_version: number | null;
+  readonly published_at: Date | string | null;
+  readonly created_at: Date | string;
+  readonly updated_at: Date | string;
+};
+
+function isoOrNull(value: Date | string | null): string | null {
+  if (value === null) return null;
+  return value instanceof Date ? value.toISOString() : value;
+}
+
+function draftFromRow(row: DraftRow): MerchantLabDraftRecord {
+  return {
+    merchant_id: row.merchant_id,
+    draft_id: row.draft_id,
+    contract_id: row.contract_id,
+    base_version: row.base_version,
+    base_contract_hash: row.base_contract_hash,
+    document: row.document as MerchantLabDraftDocument,
+    revision: row.revision,
+    status: row.status as MerchantLabDraftStatus,
+    published_version: row.published_version,
+    published_at: isoOrNull(row.published_at),
+    created_at: isoOrNull(row.created_at) as string,
+    updated_at: isoOrNull(row.updated_at) as string,
+  };
+}
+
+
+export class PostgresMerchantLabDraftRepository {
+  constructor(private readonly sql: OpenCommerceQueryable) {}
+
+  /** The single OPEN draft for this contract lineage, if one exists. */
+  async getOpenDraft(merchantId: string, contractId: string): Promise<MerchantLabDraftRecord | null> {
+    const rows = await this.sql<DraftRow[]>`
+      SELECT *
+      FROM opencommerce_merchant_lab_drafts
+      WHERE merchant_id = ${merchantId} AND contract_id = ${contractId} AND status = 'open'
+      LIMIT 1
+    `;
+    return rows[0] === undefined ? null : draftFromRow(rows[0]);
+  }
+
+  async getDraftById(merchantId: string, draftId: string): Promise<MerchantLabDraftRecord | null> {
+    const rows = await this.sql<DraftRow[]>`
+      SELECT *
+      FROM opencommerce_merchant_lab_drafts
+      WHERE merchant_id = ${merchantId} AND draft_id = ${draftId}
+      LIMIT 1
+    `;
+    return rows[0] === undefined ? null : draftFromRow(rows[0]);
+  }
+
+  /** Locks the row for the duration of the enclosing transaction. Used by
+   *  publish, which must not race a concurrent save of the same draft. */
+  async getDraftByIdForUpdate(merchantId: string, draftId: string): Promise<MerchantLabDraftRecord | null> {
+    const rows = await this.sql<DraftRow[]>`
+      SELECT *
+      FROM opencommerce_merchant_lab_drafts
+      WHERE merchant_id = ${merchantId} AND draft_id = ${draftId}
+      LIMIT 1
+      FOR UPDATE
+    `;
+    return rows[0] === undefined ? null : draftFromRow(rows[0]);
+  }
+
+  /**
+   * Create a new OPEN draft. If another open draft already exists for this
+   * contract lineage (the partial unique index), that existing draft is
+   * returned instead of erroring -- creating a draft is idempotent from the
+   * caller's point of view: "give me the open draft for this contract",
+   * creating one only if none exists yet.
+   */
+  async createDraft(input: {
+    readonly merchantId: string;
+    readonly draftId: string;
+    readonly contractId: string;
+    readonly baseVersion: number | null;
+    readonly baseContractHash: string | null;
+    readonly document: MerchantLabDraftDocument;
+  }): Promise<MerchantLabDraftRecord> {
+    await ensureMerchant(this.sql, input.merchantId);
+    const inserted = await this.sql<DraftRow[]>`
+      INSERT INTO opencommerce_merchant_lab_drafts (
+        merchant_id, draft_id, contract_id, base_version, base_contract_hash, document
+      ) VALUES (
+        ${input.merchantId}, ${input.draftId}, ${input.contractId},
+        ${input.baseVersion}, ${input.baseContractHash}, ${json(this.sql, input.document)}
+      )
+      ON CONFLICT (merchant_id, contract_id) WHERE status = 'open' DO NOTHING
+      RETURNING *
+    `;
+    if (inserted[0] !== undefined) return draftFromRow(inserted[0]);
+    const existing = await this.getOpenDraft(input.merchantId, input.contractId);
+    if (existing === null) {
+      throw new PostgresRepositoryError('DRAFT_ALREADY_OPEN', 'Draft creation conflicted but no open draft was found');
+    }
+    return existing;
+  }
+
+  /**
+   * Optimistic-concurrency save. Fails closed with `DRAFT_REVISION_CONFLICT`
+   * if `expectedRevision` does not match the row's current revision -- two
+   * browser tabs can never silently overwrite one another's edits, because
+   * only the tab whose expected revision is still current can win.
+   */
+  async saveDraft(input: {
+    readonly merchantId: string;
+    readonly draftId: string;
+    readonly expectedRevision: number;
+    readonly document: MerchantLabDraftDocument;
+  }): Promise<MerchantLabDraftRecord> {
+    const updated = await this.sql<DraftRow[]>`
+      UPDATE opencommerce_merchant_lab_drafts
+      SET document = ${json(this.sql, input.document)},
+          revision = revision + 1,
+          updated_at = now()
+      WHERE merchant_id = ${input.merchantId}
+        AND draft_id = ${input.draftId}
+        AND revision = ${input.expectedRevision}
+        AND status = 'open'
+      RETURNING *
+    `;
+    if (updated[0] !== undefined) return draftFromRow(updated[0]);
+
+    const current = await this.getDraftById(input.merchantId, input.draftId);
+    if (current === null) {
+      throw new PostgresRepositoryError('DRAFT_NOT_FOUND', `Draft "${input.draftId}" was not found`);
+    }
+    if (current.status !== 'open') {
+      throw new PostgresRepositoryError('DRAFT_REVISION_CONFLICT', 'This draft is no longer open for editing', {
+        status: current.status,
+      });
+    }
+    throw new PostgresRepositoryError(
+      'DRAFT_REVISION_CONFLICT',
+      'This draft changed elsewhere. Reload before saving.',
+      { expectedRevision: input.expectedRevision, currentRevision: current.revision },
+    );
+  }
+
+  /** Marks a draft as consumed by a successful publish. Called only from
+   *  inside the same transaction that publishes the compiled contract. */
+  async markPublished(input: {
+    readonly merchantId: string;
+    readonly draftId: string;
+    readonly expectedRevision: number;
+    readonly publishedVersion: number;
+    readonly publishedAt: string;
+  }): Promise<MerchantLabDraftRecord> {
+    const updated = await this.sql<DraftRow[]>`
+      UPDATE opencommerce_merchant_lab_drafts
+      SET status = 'published',
+          published_version = ${input.publishedVersion},
+          published_at = ${input.publishedAt},
+          updated_at = now()
+      WHERE merchant_id = ${input.merchantId}
+        AND draft_id = ${input.draftId}
+        AND revision = ${input.expectedRevision}
+        AND status = 'open'
+      RETURNING *
+    `;
+    if (updated[0] === undefined) {
+      throw new PostgresRepositoryError(
+        'DRAFT_REVISION_CONFLICT',
+        'This draft changed elsewhere. Reload before publishing.',
+      );
+    }
+    return draftFromRow(updated[0]);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  MERCHANT BUSINESS PROFILE — presentation, stored beside commerce   */
+/*  rather than inside it.                                             */
+/*                                                                     */
+/*  Like the draft repository above, this implements none of Core's    */
+/*  ports and is never reachable from OpenCommerceService. Nothing it  */
+/*  stores can enter a Contract, a Quote, a Mandate or a hash: the     */
+/*  only consumer is a rendering surface. That separation is the whole */
+/*  point -- see app/opencommerce/_lib/merchant-profile.ts.            */
+/* ------------------------------------------------------------------ */
+
+export type MerchantProfileRecord = {
+  readonly merchant_id: string;
+  readonly document: MerchantProfileDocument;
+  readonly revision: number;
+  readonly created_at: string;
+  readonly updated_at: string;
+};
+
+type ProfileRow = {
+  readonly merchant_id: string;
+  readonly document: unknown;
+  readonly revision: number;
+  readonly created_at: Date | string;
+  readonly updated_at: Date | string;
+};
+
+function profileFromRow(row: ProfileRow): MerchantProfileRecord {
+  return {
+    merchant_id: row.merchant_id,
+    /* Re-parsed on the way out, not trusted as stored. A row written by an
+     * older build, or by hand, still yields a document this shape. */
+    document: parseMerchantProfile(row.document),
+    revision: row.revision,
+    created_at: isoOrNull(row.created_at) as string,
+    updated_at: isoOrNull(row.updated_at) as string,
+  };
+}
+
+export class PostgresMerchantProfileRepository {
+  constructor(private readonly sql: OpenCommerceQueryable) {}
+
+  /** The merchant's profile, or null if they have never had one. Pure read:
+   *  safe on the public buyer path, where nothing may create a row. */
+  async getProfile(merchantId: string): Promise<MerchantProfileRecord | null> {
+    const rows = await this.sql<ProfileRow[]>`
+      SELECT *
+      FROM opencommerce_merchant_profiles
+      WHERE merchant_id = ${merchantId}
+      LIMIT 1
+    `;
+    return rows[0] === undefined ? null : profileFromRow(rows[0]);
+  }
+
+  /**
+   * Create the profile row if it does not exist yet, returning whatever
+   * ends up being current. Idempotent, and safe against a concurrent
+   * create: the loser of the race gets the winner's row rather than an
+   * error, because both callers wanted the same thing.
+   */
+  async ensureProfile(
+    merchantId: string,
+    initial: MerchantProfileDocument,
+  ): Promise<MerchantProfileRecord> {
+    await ensureMerchant(this.sql, merchantId);
+    const inserted = await this.sql<ProfileRow[]>`
+      INSERT INTO opencommerce_merchant_profiles (merchant_id, document)
+      VALUES (${merchantId}, ${json(this.sql, parseMerchantProfile(initial))})
+      ON CONFLICT (merchant_id) DO NOTHING
+      RETURNING *
+    `;
+    if (inserted[0] !== undefined) return profileFromRow(inserted[0]);
+    const existing = await this.getProfile(merchantId);
+    if (existing === null) {
+      throw new PostgresRepositoryError(
+        'MERCHANT_PROFILE_UNAVAILABLE',
+        'Profile creation conflicted but no profile row was found',
+      );
+    }
+    return existing;
+  }
+
+  /**
+   * Replace the whole profile.
+   *
+   * Last write wins, deliberately. A draft carries optimistic concurrency
+   * because two tabs racing on pricing rules can silently destroy work; a
+   * profile is a handful of presentation fields a single merchant edits in
+   * one place, and failing their save to protect a logo URL would be the
+   * wrong trade.
+   */
+  async saveProfile(input: {
+    readonly merchantId: string;
+    readonly document: MerchantProfileDocument;
+  }): Promise<MerchantProfileRecord> {
+    await ensureMerchant(this.sql, input.merchantId);
+    const document = parseMerchantProfile(input.document);
+    const rows = await this.sql<ProfileRow[]>`
+      INSERT INTO opencommerce_merchant_profiles (merchant_id, document)
+      VALUES (${input.merchantId}, ${json(this.sql, document)})
+      ON CONFLICT (merchant_id) DO UPDATE
+        SET document = EXCLUDED.document,
+            revision = opencommerce_merchant_profiles.revision + 1,
+            updated_at = now()
+      RETURNING *
+    `;
+    if (rows[0] === undefined) {
+      throw new PostgresRepositoryError('MERCHANT_PROFILE_UNAVAILABLE', 'Profile save returned no row');
+    }
+    return profileFromRow(rows[0]);
   }
 }

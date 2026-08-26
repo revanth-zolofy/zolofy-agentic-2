@@ -8,6 +8,7 @@ import {
   PostgresEventRepository,
   PostgresExecutionRepository,
   PostgresMandateRepository,
+  PostgresMerchantLabDraftRepository,
   PostgresQuoteRepository,
   PostgresSessionRepository,
   type PostgresEventRepositoryOptions,
@@ -40,6 +41,9 @@ export type CoreTransactionContext = {
   readonly mandates: PostgresMandateRepository;
   readonly executions: PostgresExecutionRepository;
   readonly events: PostgresEventRepository;
+  /** Merchant Lab authoring drafts. Not a Core domain repository — carries
+   *  no runtime authority and is untouched by OpenCommerceService. */
+  readonly drafts: PostgresMerchantLabDraftRepository;
   readonly service: OpenCommerceService;
 };
 
@@ -165,6 +169,7 @@ export async function runCoreTransaction<T>(
     const mandates = new PostgresMandateRepository(transaction, true);
     const executions = new PostgresExecutionRepository(transaction, true);
     const events = new PostgresEventRepository(transaction, options.events);
+    const drafts = new PostgresMerchantLabDraftRepository(transaction);
     const service = new OpenCommerceService({
       contracts,
       quotes,
@@ -184,6 +189,7 @@ export async function runCoreTransaction<T>(
       mandates,
       executions,
       events,
+      drafts,
       service,
     });
   });

@@ -62,7 +62,7 @@ export default function PilotPage({
               This pilot has not been published yet. The merchant is still confirming its draft
               contract in the workspace.
             </p>
-            <Link href={`/opencommerce/${merchantSlug}`}
+            <Link href={`/app/${merchantSlug}`}
               className="mt-5 inline-flex h-9 items-center rounded-md border border-zinc-200 bg-white px-4 text-[13px] font-medium text-zinc-700 hover:border-zinc-300">
               Open workspace
             </Link>
@@ -72,7 +72,7 @@ export default function PilotPage({
             <p className="font-mono text-[12px] text-zinc-400">pilot not found</p>
             <p className="mt-2 text-[13px] text-zinc-500">
               No merchant “{merchantSlug}” exists in this browser.{' '}
-              <Link href="/opencommerce#merchants" className="font-medium text-zinc-950 underline decoration-zinc-300 underline-offset-2">
+              <Link href="/create" className="font-medium text-zinc-950 underline decoration-zinc-300 underline-offset-2">
                 Create it through onboarding.
               </Link>
             </p>

@@ -1,5 +1,10 @@
 import { mutation, query } from './_generated/server';
 import { v } from 'convex/values';
+import { assertTrustedServer } from './_trustedServer';
+
+/* Reads below are PUBLIC and stay public: the catalog is what the MCP
+ * server and the demo surfaces are for. Every WRITE carries `adminKey`
+ * and is refused without it -- see convex/_trustedServer.ts. */
 
 export const getAll = query({
   args: {},
@@ -40,9 +45,12 @@ export const create = mutation({
     imageUrl: v.string(),
     developerNote: v.string(),
     demo_enabled: v.optional(v.boolean()),
+    adminKey: v.string(),
   },
   handler: async (ctx, args) => {
-    return await ctx.db.insert('merchantProducts', args);
+    assertTrustedServer(args.adminKey);
+    const { adminKey: _adminKey, ...fields } = args;
+    return await ctx.db.insert('merchantProducts', fields);
   },
 });
 
@@ -72,16 +80,19 @@ export const update = mutation({
     imageUrl: v.string(),
     developerNote: v.string(),
     demo_enabled: v.optional(v.boolean()),
+    adminKey: v.string(),
   },
   handler: async (ctx, args) => {
-    const { id, ...fields } = args;
+    assertTrustedServer(args.adminKey);
+    const { id, adminKey: _adminKey, ...fields } = args;
     await ctx.db.patch(id, fields);
   },
 });
 
 export const remove = mutation({
-  args: { id: v.id('merchantProducts') },
+  args: { id: v.id('merchantProducts'), adminKey: v.string() },
   handler: async (ctx, args) => {
+    assertTrustedServer(args.adminKey);
     await ctx.db.delete(args.id);
   },
 });

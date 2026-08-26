@@ -14,8 +14,12 @@
     "typecheck:core": "tsc --noEmit -p packages/opencommerce-core/tsconfig.json && tsc --noEmit -p packages/opencommerce-core/tsconfig.test.json",
     "db:opencommerce:migrate": "npx --yes tsx scripts/opencommerce-db-migrate.ts",
     "db:opencommerce:seed-demo": "npx --yes tsx scripts/seed-opencommerce-demo.ts",
+    "db:opencommerce:purge-merchant": "npx --yes tsx scripts/purge-merchant.ts",
+    "test:security": "npx --yes tsx --test convex/_trustedServer.test.ts app/api/seed/_guard.test.ts",
+    "showcase:export": "npx --yes tsx scripts/export-showcase-merchant.ts",
+    "showcase:import": "npx --yes tsx scripts/import-showcase-merchant.ts",
     "test:opencommerce:postgres": "npx --yes tsx --test app/opencommerce/_server/postgres-repositories.test.ts",
-    "test:opencommerce:api": "npx --yes tsx --test --test-concurrency=1 app/opencommerce/_lib/core-api-boundary.test.ts app/opencommerce/_lib/core-integration.test.ts app/opencommerce/_lib/merchant-lab-resolution.test.ts app/opencommerce/_lib/commerce-trace-timeline.test.ts app/opencommerce/_server/core-api-routes.test.ts app/opencommerce/_server/request-boundary.test.ts app/opencommerce/_server/session-authorization.test.ts app/opencommerce/_server/session-authorization-flow.test.ts"
+    "test:opencommerce:api": "npx --yes tsx --test --test-concurrency=1 app/opencommerce/_lib/core-api-boundary.test.ts app/opencommerce/_lib/core-integration.test.ts app/opencommerce/_lib/merchant-lab-resolution.test.ts app/opencommerce/_lib/commerce-trace-timeline.test.ts app/opencommerce/_server/core-api-routes.test.ts app/opencommerce/_server/request-boundary.test.ts app/opencommerce/_server/session-authorization.test.ts app/opencommerce/_server/session-authorization-flow.test.ts app/opencommerce/_lib/asset.test.ts app/opencommerce/_lib/draft-edits.test.ts app/opencommerce/_lib/merchant-profile.test.ts app/opencommerce/_server/merchant-profile.test.ts convex/_trustedServer.test.ts app/api/seed/_guard.test.ts"
   },
   "keywords": [],
   "author": "",

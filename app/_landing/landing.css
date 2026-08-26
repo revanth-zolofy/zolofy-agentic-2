@@ -1,0 +1,521 @@
+/* ------------------------------------------------------------------ */
+/*  Zolofy public site — design tokens.                                */
+/*                                                                     */
+/*  A LIGHT SURFACE, and the reason is the screenshots.                 */
+/*                                                                     */
+/*  Every capture on this page is of a light product surface. Set on    */
+/*  near-black they read as four bright rectangles punched through the  */
+/*  page: the eye is dragged to the brightness rather than to what the  */
+/*  picture shows, and a page of them is tiring to look at. Matching    */
+/*  the page to the product removes the fight -- and it is also simply  */
+/*  truer, since Merchant Lab and Vibe Shopping are both light.         */
+/*                                                                     */
+/*  The type ramp below is the SAME ramp those surfaces use. The site   */
+/*  and the product should not read as two different companies.        */
+/*                                                                     */
+/*  Electric purple is a meaning, not a decoration. It marks exactly    */
+/*  four things: Zolofy itself, an active commercial path, a verified   */
+/*  transition, and mandate authority. Everything else stays neutral.   */
+/* ------------------------------------------------------------------ */
+
+.zl {
+  /* -- surface -- */
+  --z-bg:        #FFFFFF;
+  /* Recessed, for anything that has to sit back from the page without a
+     border to say so. Not a second theme: two steps, and they are close. */
+  --z-bg-2:      #F7F7FA;
+
+  /* -- hairlines: the ink, thinned, so every line is the same colour -- */
+  --z-line:      rgba(20, 20, 27, 0.08);
+  --z-line-2:    rgba(20, 20, 27, 0.13);
+  --z-line-3:    rgba(20, 20, 27, 0.22);
+
+  /* -- type: contrast measured against --z-bg -- */
+  --z-text:      #14141B;   /* 17.8:1 */
+  --z-text-2:    #46464F;   /* 9.4:1  */
+  --z-text-3:    #656570;   /* 5.9:1  */
+  --z-text-4:    #75757F;   /* 4.8:1, the floor for small text */
+
+  /* -- accent --
+     Two purples, because one cannot do both jobs on a white ground. The
+     bright one is for hairlines, pips and fills, where it is a shape and
+     not a word. The ink one is for TEXT, where #7C5CFF manages only 4.2:1
+     and fails AA. */
+  --z-accent:        #7C5CFF;
+  --z-accent-ink:    #5A32E0;   /* 7.0:1 */
+  --z-accent-2:      #5A32E0;   /* focus rings read as the ink purple */
+  --z-accent-weak:   rgba(124, 92, 255, 0.09);
+  --z-accent-glow:   rgba(124, 92, 255, 0.30);
+
+  /* -- authorities: the light-surface mapping of the product's colours --
+     Darkened from their dark-ground values; the mid-tones that read on
+     near-black disappear on white. */
+  --z-resolution: #75757F;
+  --z-merchant:   #2C7DBF;
+  --z-buyer:      #1F9D63;
+  --z-mandate:    #6E4AF7;
+  --z-execution:  #B07D1E;
+
+  /* Clears 4.5:1 against white label text (5.3:1). */
+  --z-accent-solid:       #6E4AF7;
+  --z-accent-solid-hover: #5F3AEE;
+
+  /* Shadows are the ink, never black: a neutral-black shadow on a white
+     page reads as grey dirt rather than as depth. */
+  --z-shadow:     rgba(20, 20, 27, 0.10);
+  --z-shadow-2:   rgba(20, 20, 27, 0.16);
+
+  /* -- geometry -- */
+  --z-r-sm: 6px;
+  --z-r:    10px;
+  --z-r-lg: 16px;
+  --z-gutter: clamp(20px, 5vw, 40px);
+
+  /* -- motion -- */
+  --z-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --z-dur:  520ms;
+
+  /* Geist, the same family the merchant and buyer surfaces use — the site
+   * and the product should not read as two different companies. */
+  font-family: var(--font-zolofy-sans), -apple-system, BlinkMacSystemFont,
+    "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  background: var(--z-bg);
+  color: var(--z-text);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Paint the document behind the landing so overscroll never flashes a
+ * different ground at the top or bottom of the page.
+ *
+ * `!important` is load-bearing and not laziness: the root layout sets
+ * `background:#F2F2F7` as an INLINE STYLE on <body>, for the app routes
+ * that want it, and an inline style outranks every selector in every
+ * stylesheet. Beating one is the single case the keyword exists for.
+ * (Without it this rule has silently done nothing, including while the
+ * page was dark, where a light grey overscroll was the giveaway.) */
+html:has(.zl) body {
+  background: #FFFFFF !important;
+  color: #14141B !important;
+}
+
+/* ---- layout ------------------------------------------------------ */
+
+.zl-wrap {
+  width: 100%;
+  max-width: 1200px;
+  margin-inline: auto;
+  padding-inline: var(--z-gutter);
+}
+
+.zl-section {
+  position: relative;
+  padding-block: clamp(72px, 10vw, 148px);
+  border-top: 1px solid var(--z-line);
+}
+
+.zl-section--flush { border-top: 0; }
+
+.zl-h1 {
+  font-size: clamp(2.55rem, 6.2vw, 4.85rem);
+  line-height: 0.99;
+  letter-spacing: -0.042em;
+  font-weight: 600;
+  color: var(--z-text);
+  text-wrap: balance;
+}
+
+.zl-h2 {
+  font-size: clamp(1.85rem, 3.8vw, 3rem);
+  line-height: 1.07;
+  letter-spacing: -0.036em;
+  font-weight: 600;
+  color: var(--z-text);
+  text-wrap: balance;
+}
+
+.zl-h3 {
+  font-size: clamp(1.0625rem, 1.5vw, 1.25rem);
+  line-height: 1.24;
+  letter-spacing: -0.022em;
+  font-weight: 600;
+  color: var(--z-text);
+}
+
+.zl-lede {
+  font-size: clamp(1rem, 1.2vw, 1.1875rem);
+  line-height: 1.62;
+  letter-spacing: -0.011em;
+  color: var(--z-text-2);
+  max-width: 52ch;
+}
+
+.zl-body {
+  font-size: 0.9375rem;
+  line-height: 1.7;
+  letter-spacing: -0.006em;
+  color: var(--z-text-2);
+  max-width: 62ch;
+}
+
+.zl-mono {
+  font-family: var(--font-zolofy-mono), ui-monospace, "SF Mono", Menlo, monospace;
+  font-feature-settings: "tnum" 1;
+  letter-spacing: -0.012em;
+}
+
+/* ---- controls ---------------------------------------------------- */
+
+.zl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 46px;
+  padding-inline: 20px;
+  border-radius: var(--z-r);
+  font-size: 0.9375rem;
+  font-weight: 500;
+  letter-spacing: -0.012em;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  /*  Two speeds, deliberately. Hover and colour ease in over 160ms; the
+      PRESS lands in 90ms, because the press is the one moment the surface
+      is answering a finger and any delay there reads as lag. */
+  transition: background-color 160ms var(--z-ease),
+              border-color 160ms var(--z-ease),
+              color 160ms var(--z-ease),
+              box-shadow 200ms var(--z-ease),
+              transform 90ms var(--z-ease);
+}
+.zl-btn:active { transition-duration: 60ms; }
+
+.zl-btn--primary {
+  background: var(--z-accent-solid);
+  color: #FFFFFF;
+  box-shadow: 0 1px 2px rgba(20, 20, 27, 0.10),
+              0 10px 24px -12px var(--z-accent-glow);
+}
+.zl-btn--primary:hover {
+  background: var(--z-accent-solid-hover);
+  /*  Rises toward the pointer, and the shadow grows with it. A button that
+      changes colour but does not move reads as a coloured rectangle; one
+      that lifts reads as a thing you could press. */
+  transform: translateY(-1px);
+  box-shadow: 0 2px 4px rgba(20, 20, 27, 0.12),
+              0 16px 34px -14px var(--z-accent-glow);
+}
+/*  And settles back INTO the page on press, past its resting position.
+    Down is the direction the finger is going. */
+.zl-btn--primary:active {
+  transform: translateY(1px) scale(0.988);
+  box-shadow: 0 1px 1px rgba(20, 20, 27, 0.10);
+}
+
+.zl-btn--ghost {
+  background: var(--z-bg);
+  border-color: var(--z-line-2);
+  color: var(--z-text);
+  box-shadow: 0 1px 2px rgba(20, 20, 27, 0.05);
+}
+.zl-btn--ghost:hover {
+  border-color: var(--z-line-3);
+  background: var(--z-bg-2);
+  transform: translateY(-1px);
+  box-shadow: 0 2px 6px rgba(20, 20, 27, 0.08);
+}
+.zl-btn--ghost:active {
+  transform: translateY(1px) scale(0.988);
+  box-shadow: none;
+}
+
+.zl-btn--sm {
+  height: 34px;
+  padding-inline: 13px;
+  font-size: 0.8125rem;
+  border-radius: var(--z-r-sm);
+}
+
+.zl-link {
+  color: var(--z-text-2);
+  transition: color 140ms var(--z-ease);
+}
+.zl-link:hover { color: var(--z-accent-ink); }
+
+/* One focus treatment everywhere, legible against near-black. */
+.zl :focus-visible {
+  outline: 2px solid var(--z-accent-2);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+/* ---- reveal ------------------------------------------------------ */
+
+.zl-reveal {
+  opacity: 0;
+  transform: translateY(14px);
+  transition: opacity var(--z-dur) var(--z-ease),
+              transform var(--z-dur) var(--z-ease);
+  transition-delay: var(--zl-delay, 0ms);
+}
+.zl-reveal[data-shown="true"] {
+  opacity: 1;
+  transform: none;
+}
+
+/* Nothing above is load-bearing; when motion is unwelcome each element
+ * simply rests in its finished state. */
+@media (prefers-reduced-motion: reduce) {
+  .zl-reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  .zl *,
+  .zl *::before,
+  .zl *::after {
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+/* ---- architecture spine ------------------------------------------ */
+
+.zl-spine { list-style: none; margin: 0; padding: 0; }
+
+.zl-spine__item {
+  display: grid;
+  grid-template-columns: 2.25rem 14px minmax(0, 1fr);
+  column-gap: 14px;
+}
+
+.zl-spine__n {
+  padding-top: 11px;
+  font-size: 11px;
+  color: var(--z-text-4);
+  text-align: right;
+}
+
+.zl-spine__rail { position: relative; display: flex; justify-content: center; }
+.zl-spine__rail::before {
+  content: '';
+  position: absolute;
+  top: 18px;
+  bottom: -1px;
+  width: 1px;
+  background: var(--z-line-2);
+}
+.zl-spine__item:last-child .zl-spine__rail::before { display: none; }
+
+.zl-spine__pip {
+  position: relative;
+  z-index: 1;
+  margin-top: 11px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--zl-pip, var(--z-text-4));
+  box-shadow: 0 0 0 4px var(--z-bg);
+}
+
+.zl-spine__body {
+  min-width: 0;
+  padding-block: 8px 18px;
+  border-bottom: 1px solid transparent;
+}
+
+.zl-spine__name {
+  font-size: 0.9375rem;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  color: var(--z-text);
+}
+
+.zl-spine__sig {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--z-text-4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- state transition highlight ---------------------------------- */
+
+/* ---- product shots ----------------------------------------------- */
+
+/*  A frame around a capture of the running product.
+
+    The page previously drew its own product out of divs: a state table, an
+    event list, a topology. Those read as screenshots without being ones,
+    which is the worst available option for a product whose whole claim is
+    that the numbers on screen are real. So there are two states here and
+    only two: a real capture, or an explicitly empty frame naming the route
+    it wants. Nothing in between draws a product. */
+.zl-shot {
+  position: relative;
+  border-radius: var(--z-r-lg);
+  background: var(--z-bg-2);
+  overflow: hidden;
+  /*  THREE SHADOWS, NOT ONE.
+
+      A light screenshot on a white page has no natural edge -- the white
+      chrome inside the capture runs straight into the white of the page,
+      and the picture stops looking like a picture. So the frame supplies
+      the edge that the content cannot: a tight contact shadow to seat it,
+      a mid shadow for the body of the lift, and a wide soft one for the
+      ambient. All three are the ink at low alpha rather than black, which
+      is the difference between depth and grey dirt.
+
+      This is the whole reason the frame exists. It is what says "this is a
+      screenshot of something" instead of "this is part of the page". */
+  box-shadow:
+    0 1px 2px var(--z-shadow),
+    0 10px 24px -10px var(--z-shadow),
+    0 34px 64px -28px var(--z-shadow-2);
+}
+
+/*  The edge itself, drawn INSIDE the frame so the radius clips it exactly
+    and it never doubles up with the shadow's first millimetre. */
+.zl-shot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(20, 20, 27, 0.10);
+  pointer-events: none;
+}
+.zl-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+/*  A framed crop of the capture. `cover` plus an explicit position is what
+    keeps a row of shots level when the surfaces behind them were never the
+    same shape -- a wide two-pane buyer surface next to a narrow timeline. */
+.zl-shot--crop {
+  aspect-ratio: var(--zl-shot-ratio, 16 / 10);
+}
+.zl-shot--crop img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: var(--zl-shot-pos, center top);
+}
+
+/*  Dashed, and deliberately so: this is the one place on the site where a
+    dashed edge is honest, because the element genuinely is unfinished.
+    It drops the lift as well -- an empty slot is not a screenshot and
+    should not pretend to sit above the page. */
+.zl-shot--empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  aspect-ratio: 16 / 9;
+  border: 1px dashed var(--z-line-2);
+  box-shadow: none;
+}
+.zl-shot--empty::after { display: none; }
+.zl-shot__route {
+  font-size: 12.5px;
+  color: var(--z-text-3);
+}
+.zl-shot__note {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--z-text-4);
+}
+
+/* ---- three stages ------------------------------------------------- */
+
+/*  Request, contract, offer. Hairlines and space rather than three cards:
+    these are one sequence, and boxing each step would make them read as
+    three separate features. */
+.zl-stage {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0;
+  border-top: 1px solid var(--z-line);
+}
+.zl-stage__item {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: 14px;
+  row-gap: 4px;
+  padding-block: 22px;
+  border-bottom: 1px solid var(--z-line);
+}
+.zl-stage__pip {
+  grid-row: 1;
+  justify-self: center;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--zl-pip, var(--z-text-4));
+  transform: translateY(-2px);
+}
+.zl-stage__label {
+  grid-row: 1;
+  font-size: 0.9375rem;
+  font-weight: 550;
+  letter-spacing: -0.016em;
+  color: var(--z-text);
+}
+.zl-stage__body {
+  grid-column: 2;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  letter-spacing: -0.006em;
+  color: var(--z-text-3);
+}
+
+@media (min-width: 900px) {
+  .zl-stage {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-bottom: 1px solid var(--z-line);
+  }
+  .zl-stage__item {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    padding: 26px 28px 30px;
+    border-bottom: 0;
+    border-left: 1px solid var(--z-line);
+  }
+  .zl-stage__item:first-child { border-left: 0; padding-left: 0; }
+  .zl-stage__pip {
+    grid-row: auto;
+    justify-self: start;
+    transform: none;
+    margin-bottom: 14px;
+  }
+  .zl-stage__label { grid-row: auto; }
+  .zl-stage__body { grid-column: auto; margin-top: 6px; }
+}
+
+/* ---- product surfaces --------------------------------------------- */
+
+/*  No card around these. The shot already has an edge, and wrapping an
+    edged thing in a second edge is how a page starts looking busy. */
+.zl-surface__body { margin-top: 20px; }
+
+@media (min-width: 1024px) {
+  /*  The lead surface turns side-by-side. It is the one the hero has not
+      already shown, and the change of arrangement is what stops the three
+      of them reading as a row of identical feature cards. */
+  .zl-surface--lead {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 56px;
+  }
+  .zl-surface--lead .zl-surface__body { margin-top: 0; }
+}

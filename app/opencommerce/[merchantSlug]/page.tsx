@@ -1,29 +1,23 @@
-'use client';
+import { redirect } from 'next/navigation';
 
-/* Merchant control plane — fully generic; the slug selects a merchant
- * created through onboarding. No merchant-specific logic here. */
-
-import { use } from 'react';
-import Link from 'next/link';
-import MerchantWorkspace from '../_components/workspace';
-
-export default function MerchantWorkspacePage({
+/**
+ * Legacy alias. The Merchant Lab is now at /app/[merchantSlug].
+ *
+ * `next.config.ts` already redirects this path before routing, so in
+ * practice this component does not render. It is kept, and made an
+ * explicit redirect rather than deleted, for two reasons: nothing is lost
+ * if the config-level rule is ever removed or bypassed, and the old
+ * workspace UI is not left sitting here as a second, divergent copy for
+ * someone to edit by mistake.
+ *
+ * The workspace itself was NOT moved — /app/[merchantSlug] renders the
+ * exact same `MerchantWorkspace` component from ../_components.
+ */
+export default async function LegacyMerchantLabRedirect({
   params,
 }: {
   params: Promise<{ merchantSlug: string }>;
 }) {
-  const { merchantSlug } = use(params);
-  return (
-    <main className="min-h-screen bg-[#FAFAFA] text-zinc-950 antialiased">
-      <nav className="sticky top-0 z-40 border-b border-zinc-200 bg-[#FAFAFA]/90 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-5" style={{ height: 52 }}>
-          <Link href="/opencommerce" className="text-[13.5px] font-semibold tracking-[-0.01em]">
-            Zolofy <span className="text-zinc-500">/ OpenCommerce</span>
-          </Link>
-          <span className="font-mono text-[11.5px] text-zinc-400">workspace · {merchantSlug}</span>
-        </div>
-      </nav>
-      <MerchantWorkspace slug={merchantSlug} />
-    </main>
-  );
+  const { merchantSlug } = await params;
+  redirect(`/app/${merchantSlug}`);
 }

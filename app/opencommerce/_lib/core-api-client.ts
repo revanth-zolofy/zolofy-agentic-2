@@ -7,9 +7,13 @@ import type {
   MandateRecord,
   Quote,
   RawInputs,
+  ResolutionResult,
 } from '../../../packages/opencommerce-core/src/index';
 import type { CommerceContract } from './types';
 import type { CoreProjectionReviewRecord } from './core-review-store';
+import type { MerchantLabDraftDocument } from './draft-schema';
+import type { MerchantProfileDocument } from './merchant-profile';
+import { inspectAssetBytes, type StoredAssetSummary } from './asset';
 
 export type CoreApiRequestOptions = {
   readonly fetch?: typeof fetch;
@@ -248,5 +252,210 @@ export async function authorizeCoreSession(
       authorization: `Grant ${grant}`,
     },
     body: JSON.stringify({ quote_id: quoteId }),
+  }));
+}
+
+/* ── Merchant Lab: persisted authoring drafts ───────────────────────────
+ *
+ * These wire types are declared locally rather than imported from
+ * `_server/*` on purpose: this module is imported by client components, and
+ * keeping it free of any (even type-only) reference to server modules means
+ * there is no path by which a bundler misconfiguration could ever pull
+ * server code — postgres, node:crypto — into a browser bundle.
+ */
+
+export type MerchantLabDraftWire = {
+  readonly merchant_id: string;
+  readonly draft_id: string;
+  readonly contract_id: string;
+  readonly base_version: number | null;
+  readonly base_contract_hash: string | null;
+  readonly document: MerchantLabDraftDocument;
+  readonly revision: number;
+  readonly status: 'open' | 'published' | 'abandoned';
+  readonly published_version: number | null;
+  readonly published_at: string | null;
+  readonly created_at: string;
+  readonly updated_at: string;
+};
+
+export type MerchantProfileWire = {
+  readonly merchant_id: string;
+  readonly document: MerchantProfileDocument;
+  readonly revision: number;
+  readonly created_at: string;
+  readonly updated_at: string;
+};
+
+export type MerchantLabWorkspaceWire = {
+  readonly published: CommerceContractV0 | null;
+  readonly draft: MerchantLabDraftWire;
+  readonly profile: MerchantProfileWire;
+};
+
+/**
+ * Save the whole Business Profile.
+ *
+ * Deliberately its own endpoint on its own lifecycle: presentation is not
+ * commerce, so this neither compiles nor publishes anything, and a merchant
+ * changing a logo or turning Vibe Shopping on does not mint a Contract
+ * version. Last write wins; there is no revision to reconcile.
+ */
+export async function saveMerchantProfile(
+  merchantId: string,
+  document: MerchantProfileDocument,
+  adminPassword: string,
+  options: CoreApiRequestOptions,
+): Promise<MerchantProfileWire> {
+  const fetcher = options.fetch ?? fetch;
+  return responseJson(await fetcher(endpoint(merchantId, '/profile'), {
+    method: 'PUT',
+    headers: mutationHeaders(options.idempotencyKey, adminPassword),
+    body: JSON.stringify({ document }),
+  }));
+}
+
+/**
+ * The merchant's workspace: whatever is published, plus their one open
+ * authoring draft — created server-side, bootstrapped from the published
+ * contract, if this is the first time this merchant's draft is requested.
+ */
+export async function getMerchantLabWorkspace(
+  merchantId: string,
+  adminPassword: string,
+  fetcher: typeof fetch = fetch,
+): Promise<MerchantLabWorkspaceWire> {
+  return responseJson(await fetcher(endpoint(merchantId, '/draft'), {
+    headers: { authorization: `Bearer ${adminPassword}` },
+  }));
+}
+
+export async function saveMerchantLabDraft(
+  merchantId: string,
+  draftId: string,
+  expectedRevision: number,
+  document: MerchantLabDraftDocument,
+  adminPassword: string,
+  options: CoreApiRequestOptions,
+): Promise<MerchantLabDraftWire> {
+  const fetcher = options.fetch ?? fetch;
+  return responseJson(await fetcher(endpoint(merchantId, '/draft'), {
+    method: 'PUT',
+    headers: mutationHeaders(options.idempotencyKey, adminPassword),
+    body: JSON.stringify({ draft_id: draftId, expected_revision: expectedRevision, document }),
+  }));
+}
+
+/**
+ * Upload one image and get back the URL to store on the profile.
+ *
+ * Validated locally FIRST, before a byte leaves the browser. The server
+ * re-runs the identical check (both call `inspectAssetBytes`), so this is
+ * not the security boundary -- it is the difference between an instant,
+ * specific "that is not an image" and a round trip that ends in the same
+ * answer. The server's copy is the one that binds.
+ *
+ * The file is the request body. No multipart, no field names: one image,
+ * one request.
+ */
+export async function uploadMerchantAsset(
+  merchantId: string,
+  file: File,
+  adminPassword: string,
+  options: { readonly fetch?: typeof fetch; readonly signal?: AbortSignal } = {},
+): Promise<StoredAssetSummary> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const inspected = inspectAssetBytes(bytes);
+  if (!inspected.ok) {
+    throw new CoreApiError(
+      `ASSET_${inspected.rejection.code}`,
+      inspected.rejection.message,
+      inspected.rejection.code === 'TOO_LARGE' ? 413 : 415,
+    );
+  }
+  const fetcher = options.fetch ?? fetch;
+  return responseJson(await fetcher(endpoint(merchantId, '/assets'), {
+    method: 'POST',
+    headers: {
+      /* What the bytes actually are, per the local inspection -- not
+       * `file.type`, which is the operating system's guess from an
+       * extension and can simply be wrong. */
+      'content-type': inspected.mime,
+      authorization: `Bearer ${adminPassword}`,
+    },
+    body: bytes,
+    ...(options.signal === undefined ? {} : { signal: options.signal }),
+  }));
+}
+
+export type PublicMerchantBrand = {
+  readonly merchant_id: string;
+  readonly display_name: string;
+  readonly location?: string;
+  readonly logo_image?: string;
+  readonly cover_image?: string;
+  readonly accent_color?: string;
+};
+
+/**
+ * A merchant's presentation for a buyer-facing surface. No authorization:
+ * this endpoint returns presentation only, and the surfaces that call it
+ * are held by buyers, not administrators.
+ *
+ * Returns null rather than throwing when there is no published merchant
+ * behind the slug — a missing logo must never cost a buyer their offer.
+ */
+export async function getPublicMerchantBrand(
+  merchantId: string,
+  fetcher: typeof fetch = fetch,
+): Promise<PublicMerchantBrand | null> {
+  try {
+    const response = await fetcher(endpoint(merchantId, '/brand'));
+    if (!response.ok) return null;
+    return await response.json() as PublicMerchantBrand;
+  } catch {
+    return null;
+  }
+}
+
+export type TestResolveMerchantLabDraftResult = ResolutionResult;
+
+/** Dry-run resolution against the draft. Creates nothing; no Idempotency-Key
+ *  is required because there is no write to replay. */
+export async function testResolveMerchantLabDraft(
+  merchantId: string,
+  draftId: string,
+  inputs: RawInputs,
+  adminPassword: string,
+  fetcher: typeof fetch = fetch,
+): Promise<TestResolveMerchantLabDraftResult> {
+  return responseJson(await fetcher(endpoint(merchantId, '/draft/test-resolve'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${adminPassword}` },
+    body: JSON.stringify({ draft_id: draftId, inputs }),
+  }));
+}
+
+export type PublishMerchantLabDraftResult = {
+  readonly merchant_id: string;
+  readonly contract_id: string;
+  readonly version: number;
+  readonly status: 'published';
+  readonly contract_hash: string;
+  readonly draft_id: string;
+};
+
+export async function publishMerchantLabDraft(
+  merchantId: string,
+  draftId: string,
+  expectedRevision: number,
+  adminPassword: string,
+  options: CoreApiRequestOptions,
+): Promise<PublishMerchantLabDraftResult> {
+  const fetcher = options.fetch ?? fetch;
+  return responseJson(await fetcher(endpoint(merchantId, '/draft/publish'), {
+    method: 'POST',
+    headers: mutationHeaders(options.idempotencyKey, adminPassword),
+    body: JSON.stringify({ draft_id: draftId, expected_revision: expectedRevision }),
   }));
 }

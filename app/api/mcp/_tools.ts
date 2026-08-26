@@ -459,26 +459,15 @@ export async function createCheckoutMandateImpl(
   }
   validateVariableBounds(args.variables, product.variables);
 
-  const constants = (product.constants ?? {}) as Record<string, number>;
-  const scope: Record<string, number> = {
-    ...constants,
-    ...args.variables,
-    baseRate: product.baseRate,
-  };
-  const price = evaluateFormula(product.formula, scope);
-
-  const now = Date.now();
-  const ttlSeconds = 900;
-  const expiresAt = now + ttlSeconds * 1000;
-
-  const skuId = await client.mutation(api.ucp.createEphemeralSku, {
+  /* The price is no longer computed here and handed to Convex to store.
+   * Convex derives it from the merchant's own formula and returns what it
+   * persisted, so the number in the mandate below is the number in the
+   * database by construction rather than by agreement. */
+  const resolved = await client.action(api.ucp.createResolvedEphemeralSku, {
     productId: args.productId as Id<'merchantProducts'>,
     variables: args.variables,
-    price,
-    status: 'active',
-    createdAt: now,
-    expiresAt,
   });
+  const { skuId, price, createdAt: now, expiresAt, ttlSeconds } = resolved;
 
   const mandateId = `cart_eph_${skuId}`;
   const amountMinor = Math.round(price * 100);

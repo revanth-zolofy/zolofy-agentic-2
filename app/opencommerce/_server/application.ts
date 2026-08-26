@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import {
   evaluatePublication,
   normalizeInputs,
+  resolve,
   type CommerceContractV0,
   type CreateCommerceSessionResult,
   type CreateDraftQuoteResult,
@@ -17,11 +18,20 @@ import {
   type Quote,
   type CommerceEvent,
   type RawInputs,
+  type ResolutionResult,
   type ReserveExecutionResult,
   type ValidateMandateResult,
 } from '../../../packages/opencommerce-core/src/index';
 import { toCommerceContractV0 } from '../_lib/core-adapter';
 import type { CoreProjectionReviewRecord } from '../_lib/core-review-store';
+import { compileDraftDocument } from '../_lib/draft-compiler';
+import { bootstrapDraftDocumentFromPublished, emptyDraftDocument } from '../_lib/draft-schema';
+import { publicationReadiness } from '../_lib/draft-provenance';
+import {
+  bootstrapMerchantProfile,
+  parseMerchantProfile,
+  type MerchantProfileDocument,
+} from '../_lib/merchant-profile';
 import type { CommerceContract } from '../_lib/types';
 import { openCommerceDatabase } from './database';
 import {
@@ -35,14 +45,27 @@ import {
   PostgresEventRepository,
   PostgresExecutionRepository,
   PostgresMandateRepository,
+  PostgresMerchantLabDraftRepository,
+  PostgresMerchantProfileRepository,
   PostgresQuoteRepository,
   PostgresRepositoryError,
   PostgresSessionRepository,
+  ensureMerchant,
+  type MerchantLabDraftRecord,
+  type MerchantProfileRecord,
 } from './postgres-repositories';
 import { CoreHttpError, isRecord } from './request-boundary';
 import { operationFingerprint, runCoreTransaction, runDurableCoreTransaction } from './unit-of-work';
 
-const QUOTE_TTL_SECONDS = 900;
+export const QUOTE_TTL_SECONDS = 900;
+
+/** The contract lineage a brand-new Merchant Lab draft starts in, when the
+ *  merchant has nothing published yet. Matches the `oc:<merchant>:<key>`
+ *  shape `core-adapter.ts` already uses so both authoring paths address
+ *  Contract rows the same way. */
+function defaultContractId(merchantId: string): string {
+  return `oc:${merchantId}:main`;
+}
 
 export type PublishedContractSummary = {
   readonly merchant_id: string;
@@ -821,6 +844,338 @@ export async function readCoreSessionTrace(merchantId: string, sessionId: string
 
 export async function readPublishedCoreContract(merchantId: string) {
   return new PostgresContractRepository(openCommerceDatabase()).getPublishedContract(merchantId);
+}
+
+/** Create the merchant row if it does not exist yet. Needed before
+ *  attaching anything merchant-scoped -- a media asset, for instance -- to
+ *  a merchant who has not saved a draft or a profile yet. */
+export async function ensureMerchantExists(merchantId: string): Promise<void> {
+  await ensureMerchant(openCommerceDatabase(), merchantId);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Merchant Business Profile — presentation and distribution.          */
+/*                                                                     */
+/*  Read and written entirely outside the Contract lifecycle. Saving a  */
+/*  profile publishes nothing, compiles nothing, hashes nothing and     */
+/*  touches no Core repository; it is the one place a merchant edits    */
+/*  how their commerce LOOKS, as opposed to what it IS.                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The merchant's profile, creating it if this merchant has never had one.
+ *
+ * ADMIN PATH ONLY — it writes. The first creation is bootstrapped from the
+ * published Contract's non-commercial `metadata`, so a merchant who
+ * arrived from a website import or an earlier build keeps the name and
+ * location they already had. After that one copy, contract metadata is
+ * never consulted for presentation again: the profile is the source of
+ * truth, and editing it is the only way to change what a buyer sees.
+ */
+export async function getOrCreateMerchantProfile(merchantId: string): Promise<MerchantProfileRecord> {
+  const profiles = new PostgresMerchantProfileRepository(openCommerceDatabase());
+  const existing = await profiles.getProfile(merchantId);
+  if (existing !== null) return existing;
+  const published = await readPublishedCoreContract(merchantId);
+  return profiles.ensureProfile(merchantId, bootstrapMerchantProfile(published?.metadata));
+}
+
+/** Pure read. Returns null for a merchant with no profile row — which is
+ *  also, correctly, a merchant whose Vibe Shopping surface is not public. */
+export async function readMerchantProfile(merchantId: string): Promise<MerchantProfileRecord | null> {
+  return new PostgresMerchantProfileRepository(openCommerceDatabase()).getProfile(merchantId);
+}
+
+export async function saveMerchantProfile(input: {
+  readonly merchantId: string;
+  readonly document: unknown;
+}): Promise<MerchantProfileRecord> {
+  return new PostgresMerchantProfileRepository(openCommerceDatabase()).saveProfile({
+    merchantId: input.merchantId,
+    document: parseMerchantProfile(input.document),
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/*  What makes /vibe/[merchantSlug] a public surface.                   */
+/* ------------------------------------------------------------------ */
+
+export type PublicVibeExperience = {
+  readonly contract: CommerceContractV0;
+  readonly profile: MerchantProfileDocument;
+};
+
+/**
+ * The single gate every public Vibe Shopping entry point goes through.
+ *
+ * TWO conditions, both required, neither implying the other:
+ *
+ *   1. the merchant has PUBLISHED commerce — without it there is nothing
+ *      deterministic to resolve, and a buyer surface with no contract
+ *      behind it could only invent commerce;
+ *   2. the merchant has ENABLED Vibe Shopping in their Business Profile —
+ *      an explicit decision to expose a buyer-facing experience, made
+ *      separately from the decision to publish a price list.
+ *
+ * Returns null when either is missing, and does not say which: a buyer
+ * hitting a slug learns only that there is nothing here, not whether some
+ * merchant has unpublished commerce behind it.
+ *
+ * There is no merchant allow-list, no demo slug and no special case. A
+ * merchant created five minutes ago passes this gate on exactly the same
+ * terms as one that has existed since launch.
+ */
+export async function readPublicVibeExperience(
+  merchantId: string,
+): Promise<PublicVibeExperience | null> {
+  const [contract, profile] = await Promise.all([
+    readPublishedCoreContract(merchantId),
+    readMerchantProfile(merchantId),
+  ]);
+  if (contract === null) return null;
+  if (profile === null || !profile.document.vibe_enabled) return null;
+  return { contract, profile: profile.document };
+}
+
+export type PublicMerchantBrand = {
+  readonly merchant_id: string;
+  readonly display_name: string;
+  readonly location?: string;
+  readonly logo_image?: string;
+  readonly cover_image?: string;
+  readonly accent_color?: string;
+};
+
+/**
+ * A merchant's PRESENTATION ONLY, for buyer surfaces that are reached by
+ * holding something merchant-scoped — an offer link, a session — rather
+ * than by browsing.
+ *
+ * PRESENTATION, AND NOTHING ELSE. No prices, no offerings, no inputs, no
+ * policies, no contract and no `vibe_enabled`: a brand read must not
+ * become a way to learn what a merchant sells or whether their buyer
+ * surface is switched on.
+ *
+ * Gated on PUBLISHED COMMERCE, and deliberately NOT on `vibe_enabled`.
+ * Vibe Shopping is a distribution decision about one surface; whether an
+ * offer this merchant already minted carries their logo is not downstream
+ * of it. Returns null for a merchant with nothing published, so a slug
+ * that is not doing commerce reveals nothing at all.
+ */
+export async function readPublicMerchantBrand(
+  merchantId: string,
+): Promise<PublicMerchantBrand | null> {
+  const [contract, profile] = await Promise.all([
+    readPublishedCoreContract(merchantId),
+    readMerchantProfile(merchantId),
+  ]);
+  if (contract === null) return null;
+  const document = profile?.document;
+  return {
+    merchant_id: merchantId,
+    display_name: document?.display_name ?? merchantId,
+    ...(document?.location === undefined ? {} : { location: document.location }),
+    ...(document?.logo_image_url === undefined ? {} : { logo_image: document.logo_image_url }),
+    ...(document?.cover_image_url === undefined ? {} : { cover_image: document.cover_image_url }),
+    ...(document?.accent_color === undefined ? {} : { accent_color: document.accent_color }),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/*  Merchant Lab — persisted authoring drafts.                         */
+/*                                                                     */
+/*  MERCHANT LAB != OPENCOMMERCE CORE. These functions read and write   */
+/*  a draft row, which carries no runtime authority by itself. The      */
+/*  only place a draft's content ever reaches Core's own Contract       */
+/*  ledger is publishMerchantLabDraft, through the exact same           */
+/*  contracts.putDraft / contracts.publish repository methods every     */
+/*  other publication path in this file already uses.                  */
+/* ------------------------------------------------------------------ */
+
+export type MerchantLabWorkspace = {
+  readonly published: CommerceContractV0 | null;
+  readonly draft: MerchantLabDraftRecord;
+  /** Presentation and distribution, loaded alongside the draft so the
+   *  workspace opens with everything the merchant edits. Saved through its
+   *  own endpoint, on its own lifecycle — never by publishing. */
+  readonly profile: MerchantProfileRecord;
+};
+
+/**
+ * The merchant's current workspace: whatever is published (if anything),
+ * plus their one open authoring draft for that same contract lineage,
+ * creating it — bootstrapped losslessly from the published contract's own
+ * fields — if none exists yet. Safe to call on every page load: creating a
+ * draft is idempotent, and reading is side-effect-free otherwise.
+ */
+export async function getOrCreateMerchantLabWorkspace(merchantId: string): Promise<MerchantLabWorkspace> {
+  const drafts = new PostgresMerchantLabDraftRepository(openCommerceDatabase());
+  const published = await readPublishedCoreContract(merchantId);
+  const contractId = published?.contract_id ?? defaultContractId(merchantId);
+  const profile = await getOrCreateMerchantProfile(merchantId);
+
+  const existing = await drafts.getOpenDraft(merchantId, contractId);
+  if (existing !== null) return { published, draft: existing, profile };
+
+  const document = published === null
+    ? emptyDraftDocument(contractId, 'USD')
+    : bootstrapDraftDocumentFromPublished(published);
+
+  const created = await drafts.createDraft({
+    merchantId,
+    draftId: `mld:${randomUUID()}`,
+    contractId,
+    baseVersion: published?.version ?? null,
+    baseContractHash: published?.contract_hash ?? null,
+    document,
+  });
+  return { published, draft: created, profile };
+}
+
+export async function saveMerchantLabDraft(input: {
+  readonly merchantId: string;
+  readonly draftId: string;
+  readonly expectedRevision: number;
+  readonly document: MerchantLabDraftRecord['document'];
+}): Promise<MerchantLabDraftRecord> {
+  return new PostgresMerchantLabDraftRepository(openCommerceDatabase()).saveDraft(input);
+}
+
+/**
+ * Test Resolution against the draft, not the published contract.
+ *
+ * Compiles the draft exactly as publication would, then calls Core's own
+ * pure resolver directly — no Quote, no Session, no Event, nothing
+ * persisted. A dry run has to use the same deterministic code publication
+ * will use, or it proves nothing; it must also leave no trace, because it
+ * is testing a definition that has not been authorized to become commerce
+ * yet.
+ */
+export async function testResolveMerchantLabDraft(input: {
+  readonly merchantId: string;
+  readonly draftId: string;
+  readonly inputs: RawInputs;
+}): Promise<{ readonly contract: CommerceContractV0; readonly result: ResolutionResult }> {
+  const draft = await new PostgresMerchantLabDraftRepository(openCommerceDatabase())
+    .getDraftById(input.merchantId, input.draftId);
+  if (draft === null) throw new CoreHttpError(404, 'DRAFT_NOT_FOUND', 'Draft was not found');
+  const now = new Date().toISOString();
+  const contract = await compileDraftDocument(draft.document, {
+    merchantId: input.merchantId,
+    version: (draft.base_version ?? 0) + 1,
+    createdAt: draft.created_at,
+    updatedAt: now,
+  });
+  return { contract, result: resolve(contract, input.inputs) };
+}
+
+export type PublishMerchantLabDraftResult = PublishedContractSummary & {
+  readonly draft_id: string;
+};
+
+/**
+ * Compile, hash, validate and publish a Merchant Lab draft as the next
+ * Contract version. Every step happens in one durable transaction: if
+ * anything fails — compilation, validation, the publication authority
+ * gate, a concurrent revision change — nothing is written, and whatever
+ * was previously published (v41, for Walkthrough Inn) remains exactly as
+ * it was.
+ */
+export async function publishMerchantLabDraft(input: {
+  readonly merchantId: string;
+  readonly draftId: string;
+  readonly expectedRevision: number;
+  readonly operationKey: string;
+}): Promise<PublishMerchantLabDraftResult> {
+  return runDurableCoreTransaction(
+    openCommerceDatabase(),
+    input.merchantId,
+    input.operationKey,
+    {
+      operationType: 'publish_merchant_lab_draft',
+      requestFingerprint: operationFingerprint({
+        merchant_id: input.merchantId,
+        draft_id: input.draftId,
+        expected_revision: input.expectedRevision,
+      }),
+      resultType: 'published_merchant_lab_draft',
+      resultReference: (result) => `${result.contract_id}:${result.version}:${result.contract_hash}`,
+    },
+    async ({ contracts, drafts }) => {
+      const draft = await drafts.getDraftByIdForUpdate(input.merchantId, input.draftId);
+      if (draft === null) {
+        throw new CoreHttpError(404, 'DRAFT_NOT_FOUND', 'Draft was not found');
+      }
+      if (draft.status !== 'open') {
+        throw new CoreHttpError(409, 'DRAFT_REVISION_CONFLICT', 'This draft is no longer open for editing');
+      }
+      if (draft.revision !== input.expectedRevision) {
+        throw new CoreHttpError(409, 'DRAFT_REVISION_CONFLICT', 'This draft changed elsewhere. Reload before publishing.');
+      }
+
+      /* Authority gate #1, on the AUTHORING document: an importer proposed
+       * this commerce and no merchant has stood behind it yet — either the
+       * individual values, or the generated structure that decides how they
+       * are used, or both. Core's own gate (below) cannot see any of it,
+       * because authoring review deliberately never becomes contract
+       * content — so if this check were skipped, an unreviewed scraped price
+       * would compile to a merchant-authored one and publish clean. */
+      const readiness = publicationReadiness(draft.document);
+      if (!readiness.ready) {
+        const reasons: string[] = [];
+        if (readiness.unconfirmedValues.length > 0) {
+          reasons.push(`${readiness.unconfirmedValues.length} imported commercial value(s) unconfirmed`);
+        }
+        if (readiness.structureReviewRequired) {
+          reasons.push('the imported commerce structure has not been reviewed');
+        }
+        throw new CoreHttpError(
+          422,
+          'DRAFT_REVIEW_REQUIRED',
+          `Publication blocked: ${reasons.join('; ')}`,
+          {
+            structure_review_required: readiness.structureReviewRequired,
+            unconfirmed: readiness.unconfirmedValues.map((value) => ({
+              pointer: value.pointer,
+              offering: value.itemId,
+              field: value.fieldKey,
+              label: `${value.typeLabel} · ${value.fieldLabel}`,
+            })),
+          },
+        );
+      }
+
+      const latest = await contracts.getContract(input.merchantId, draft.contract_id);
+      const nextVersion = (latest?.version ?? 0) + 1;
+      const now = new Date().toISOString();
+
+      const compiled = await compileDraftDocument(draft.document, {
+        merchantId: input.merchantId,
+        version: nextVersion,
+        createdAt: draft.created_at,
+        updatedAt: now,
+      });
+
+      const authority = evaluatePublication(compiled);
+      if (!authority.publishable) {
+        throw new CoreHttpError(422, 'PUBLICATION_BLOCKED', 'Core publication authority gate rejected the Contract', {
+          blockers: authority.blockers,
+        });
+      }
+
+      await contracts.putDraft(input.merchantId, compiled);
+      const published = await contracts.publish(input.merchantId, compiled.contract_id);
+      await drafts.markPublished({
+        merchantId: input.merchantId,
+        draftId: input.draftId,
+        expectedRevision: input.expectedRevision,
+        publishedVersion: published.version,
+        publishedAt: now,
+      });
+
+      return { ...publicationSummary(published), draft_id: input.draftId };
+    },
+  );
 }
 
 export { PostgresRepositoryError };

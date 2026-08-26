@@ -65,11 +65,25 @@ describe('PR5 browser/server authority boundary', () => {
 
   it('keeps production components off browser Core repositories', async () => {
     const workspace = await source('app/opencommerce/_components/workspace.tsx');
+    const editor = await source('app/opencommerce/_components/merchant-lab-editor.tsx');
     const pilot = await source('app/opencommerce/_components/pilot-runtime.tsx');
     assert.doesNotMatch(workspace, /core-local-repositories/);
+    assert.doesNotMatch(editor, /core-local-repositories/);
     assert.doesNotMatch(pilot, /core-local-repositories/);
-    assert.match(workspace, /publishCoreContract\(/);
+    // Publication moved out of the workspace shell and into the persisted
+    // Merchant Lab editor, but it still has to travel over the HTTP client.
+    assert.match(editor, /publishMerchantLabDraft\(/);
     assert.match(pilot, /createCoreQuote\(/);
     assert.match(pilot, /channel === 'draft'/);
+  });
+
+  it('never lets a browser-local draft decide which workspace renders', async () => {
+    const workspace = await source('app/opencommerce/_components/workspace.tsx');
+    // The canonical workspace may DETECT a legacy local draft (to offer an
+    // explicit import/discard), but it must never branch its rendered
+    // implementation on one — that was the split-brain this replaced.
+    assert.match(workspace, /MerchantLabEditor/);
+    assert.doesNotMatch(workspace, /if \(!?contract\)/);
+    assert.doesNotMatch(workspace, /No workspace for/);
   });
 });

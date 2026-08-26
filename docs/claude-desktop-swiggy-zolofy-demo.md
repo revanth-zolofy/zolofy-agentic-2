@@ -30,7 +30,7 @@ Edit `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS
       }
     },
     "zolofy": {
-      "url": "https://zolofy.co/api/mcp",
+      "url": "https://www.zolofy.co/api/mcp",
       "transport": "http"
     }
   }
@@ -60,7 +60,7 @@ the agent assembles.
 ## Zolofy MCP setup
 
 The Zolofy MCP is hosted — no install required. Use the endpoint
-`https://zolofy.co/api/mcp` for production, or `http://localhost:3000/api/mcp`
+`https://www.zolofy.co/api/mcp` for production, or `http://localhost:3000/api/mcp`
 when running this repo locally.
 
 Local prerequisites for full RS256 signatures:
@@ -118,7 +118,7 @@ Open a new chat in Claude Desktop and paste:
 
 The agent (or the user) can verify the signature manually:
 
-1. Fetch the JWKS at `https://zolofy.co/.well-known/ucp-keys`.
+1. Fetch the JWKS at `https://www.zolofy.co/.well-known/ucp-keys`.
 2. Verify the `merchant_authorization` JWT against the public key with any
    JOSE library.
 3. Check that the JWT's `mandate_sha256` matches the SHA-256 of the trace

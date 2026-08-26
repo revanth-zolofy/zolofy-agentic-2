@@ -1,0 +1,993 @@
+/* ------------------------------------------------------------------ */
+/*  VIBE SHOPPING                                                       */
+/*                                                                     */
+/*  Conversation proposes. Commerce Canvas proves.                      */
+/*                                                                     */
+/*  Design read: a merchant-branded conversational commerce surface for */
+/*  a premium buyer. Calm, tactile, product-editorial. Light ground.    */
+/*  Dials: variance 7 / motion 6 / density 3.                           */
+/*                                                                     */
+/*  Tokens come from the existing Zolofy light system (.wt, in          */
+/*  app/walkthrough/theme.css). Nothing new is invented here. The       */
+/*  accent is the same electric purple the public site uses, and it     */
+/*  inherits the public site's discipline verbatim: purple is a         */
+/*  MEANING, not a decoration. On this surface it marks exactly four    */
+/*  things and nothing else:                                            */
+/*                                                                     */
+/*      1. active intent          (what the buyer is saying now)        */
+/*      2. a state transition     (something just changed)              */
+/*      3. resolved commerce      (merchant-verified truth)             */
+/*      4. the primary action                                           */
+/*                                                                     */
+/*  Interpretation is neutral. Only proven commerce earns colour. That  */
+/*  is the product law expressed as a palette rule.                     */
+/*                                                                     */
+/*  Motion is native CSS only. `motion`/`gsap` are not dependencies of  */
+/*  this project and adding one would be an architecture change. Every  */
+/*  animation here is transform/opacity, sub-450ms, and collapses under */
+/*  prefers-reduced-motion.                                             */
+/* ------------------------------------------------------------------ */
+
+.vibe {
+  --v-rail: 17px;                 /* one horizontal rhythm for both panes */
+  --v-radius: 16px;               /* ONE radius scale: surfaces */
+  --v-radius-sm: 10px;            /* controls */
+  --v-radius-pill: 999px;         /* chips only */
+
+  min-height: 100dvh;
+  background: var(--wt-bg);
+  color: var(--wt-text);
+  font-family: var(--font-zolofy-sans, ui-sans-serif, system-ui, sans-serif);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* ── composition: 45 / 55 ─────────────────────────────────────────── */
+
+.vibe__split {
+  display: grid;
+  grid-template-columns: minmax(0, 45fr) minmax(0, 55fr);
+  max-width: 1560px;
+  margin: 0 auto;
+  min-height: 100dvh;
+}
+
+.vibe__left {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  max-height: 100dvh;
+  position: sticky;
+  top: 0;
+  border-right: 1px solid var(--wt-border);
+}
+
+.vibe__right {
+  background: var(--wt-bg-2);
+  padding: 30px var(--v-rail) 64px;
+  min-height: 100dvh;
+}
+
+/* ── merchant identity: the merchant leads, Zolofy is infrastructure ── */
+
+.vibe__brand {
+  flex: none;
+  padding: 24px var(--v-rail) 18px;
+  border-bottom: 1px solid var(--wt-border);
+}
+.vibe__brand-row { display: flex; align-items: center; gap: 13px; }
+
+.vibe__monogram {
+  flex: none;
+  width: 42px; height: 42px;
+  border-radius: 12px;
+  display: grid; place-items: center;
+  font-size: 17px; font-weight: 600; letter-spacing: -0.02em;
+  color: #fff;
+  background: linear-gradient(145deg, #8E72FF, var(--wt-accent-ink));
+  box-shadow: 0 4px 14px -4px var(--wt-accent-glow);
+  overflow: hidden;
+}
+.vibe__monogram img { width: 100%; height: 100%; object-fit: cover; }
+
+.vibe__brand-name {
+  font-size: 19px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.15;
+  color: var(--wt-text);
+}
+.vibe__brand-place {
+  margin-top: 2px;
+  font-size: 12.5px; color: var(--wt-text-3); letter-spacing: -0.003em;
+}
+/* Merchant-supplied cover art. Present only when the merchant set one in
+   their Business Profile; there is no default and no stock image. */
+.vibe__cover {
+  display: block;
+  margin-bottom: 16px;
+  border-radius: 14px;
+  overflow: hidden;
+  aspect-ratio: 3 / 1;
+  background: var(--wt-surface-2);
+}
+.vibe__cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+/* The merchant's own words about themselves -- the only prose in the
+   header. Clamped rather than trusted: a merchant can type a paragraph
+   into a field meant for a sentence, and the header has to stay a header.
+   The full text is still the profile's, and still shown in full wherever
+   there is room for it. */
+.vibe__brand-about {
+  margin-top: 11px;
+  font-size: 13.5px; line-height: 1.5; letter-spacing: -0.005em;
+  color: var(--wt-text-3);
+  max-width: 46ch;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.vibe__powered {
+  margin-top: 12px;
+  font-size: 10.5px; font-weight: 500; letter-spacing: 0.09em; text-transform: uppercase;
+  color: var(--wt-text-4);
+}
+
+/* ── conversation ──────────────────────────────────────────────────────
+
+   QUIET BY CONSTRUCTION.
+
+   The offer beside this column is the subject of the page. A transcript
+   rendered as filled capsules competes with it for every pixel of
+   attention and, worse, reads as a chat product rather than a merchant's
+   own planning surface. So the bubbles are gone entirely: no fill on the
+   agent side, no border, no card. Difference of speaker is carried by
+   alignment, measure and weight, which is all a two-participant thread
+   needs.
+
+   Hierarchy inside the thread is temporal. The live turn is what the
+   buyer is being asked right now, so it holds full contrast; everything
+   above it steps back to context. */
+
+.vibe__thread {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px var(--v-rail) 10px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.vibe__turn {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 34rem;
+  /* Older turns recede. Not hidden -- a buyer scrolling back must still be
+     able to read them -- just no longer competing with the live question. */
+  color: var(--wt-text-3);
+  transition: color 260ms var(--wt-ease);
+}
+.vibe__turn--buyer { align-self: flex-end; align-items: flex-end; text-align: right; }
+.vibe__turn--agent { align-self: flex-start; }
+.vibe__turn--live { color: var(--wt-text); }
+
+/* Only the buyer is labelled, and only faintly. The merchant's voice is
+   the default voice of this column, so naming it on every turn is noise. */
+.vibe__who {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--wt-text-4);
+}
+
+.vibe__said {
+  font-size: 15px;
+  line-height: 1.6;
+  letter-spacing: -0.006em;
+  color: inherit;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+
+/* The buyer's own words: distinguished by weight and a hairline, not by a
+   block of accent colour. Enough to scan for, quiet enough to ignore. */
+.vibe__turn--buyer .vibe__said {
+  font-weight: 500;
+  padding-right: 13px;
+  border-right: 2px solid var(--wt-accent-border);
+}
+
+/* The live agent turn is the current question, so it gets size and full
+   contrast -- the one place in this column that asks to be read first. */
+.vibe__turn--agent.vibe__turn--live .vibe__said {
+  font-size: 16.5px;
+  line-height: 1.55;
+  letter-spacing: -0.011em;
+  color: var(--wt-text);
+}
+
+.vibe__thinking {
+  display: inline-flex; gap: 5px; align-items: center;
+  padding: 4px 0;
+  background: none;
+  border: 0;
+}
+
+.vibe__dot {
+  width: 5px; height: 5px; border-radius: 50%; background: var(--wt-text-4);
+  animation: v-pulse 1.3s ease-in-out infinite;
+}
+.vibe__dot:nth-child(2) { animation-delay: 0.17s; }
+.vibe__dot:nth-child(3) { animation-delay: 0.34s; }
+@keyframes v-pulse {
+  0%, 62%, 100% { opacity: 0.24; transform: translateY(0); }
+  31%           { opacity: 0.85; transform: translateY(-2.5px); }
+}
+
+/* System-written, never model-written. Distinct from a chat bubble so it
+ * cannot be mistaken for something the assistant claimed. */
+.vibe__system {
+  align-self: flex-start; max-width: 90%;
+  font-size: 12.5px; line-height: 1.5;
+  color: var(--wt-text-2);
+  background: var(--wt-bg-2);
+  border: 1px solid var(--wt-border);
+  border-left: 2px solid var(--wt-border-3);
+  border-radius: var(--v-radius-sm);
+  padding: 9px 12px;
+}
+.vibe__system--warn { border-left-color: #D9A74E; }
+
+.vibe__error {
+  font-size: 13px; line-height: 1.5; color: #8A1F1F;
+  background: #FDECEC; border: 1px solid #F3B9B9;
+  border-radius: var(--v-radius-sm); padding: 10px 12px;
+}
+
+/* ── composer + contextual chips ──────────────────────────────────── */
+
+.vibe__composer {
+  flex: none;
+  border-top: 1px solid var(--wt-border);
+  padding: 13px var(--v-rail) 18px;
+  background: var(--wt-bg);
+}
+
+/* Chips are an accelerator for the CURRENT question only. They are
+ * generated from the merchant's declared options, they never enumerate
+ * the whole contract, and they disappear once answered, so the surface
+ * stays a conversation rather than collapsing into a form. */
+.vibe__chips {
+  display: flex; flex-wrap: wrap; gap: 7px;
+  margin-bottom: 11px;
+}
+.vibe__chip {
+  font-size: 13px; line-height: 1.25; letter-spacing: -0.005em;
+  padding: 8px 13px;
+  border-radius: var(--v-radius-pill);
+  border: 1px solid var(--wt-border-2);
+  background: var(--wt-bg);
+  color: var(--wt-text-2);
+  cursor: pointer;
+  transition: border-color 150ms ease, color 150ms ease,
+              background 150ms ease, transform 120ms ease;
+}
+.vibe__chip:hover {
+  border-color: var(--wt-accent-border);
+  color: var(--wt-accent-ink);
+  background: var(--wt-accent-soft);
+}
+.vibe__chip:active { transform: scale(0.97); }
+.vibe__chip:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* ── taking a value back ────────────────────────────────────────────────
+
+   Applied on the REQUEST tier only. The resolved offer has no removal
+   affordance anywhere in this stylesheet, because a line item is a
+   consequence of the merchant's rules rather than something the buyer put
+   there. You revise the request; the rules re-decide the offer.
+
+   This base rule sits deliberately EARLY in the file. It strips button
+   chrome and inherits typography, so the specific classes further down
+   (.vibe__facet, .vibe__headline-value, .vibe__request-part) still win on
+   source order and a removable value looks exactly like the value it
+   replaced -- until you approach it. */
+.vibe__removable {
+  display: inline-flex; align-items: baseline; gap: 0.34em;
+  appearance: none;
+  border: 0; margin: 0; padding: 0;
+  background: none; color: inherit; font: inherit; text-align: inherit;
+  cursor: pointer;
+  transition: color 150ms ease, background 150ms ease;
+}
+.vibe__removable:disabled { cursor: default; }
+.vibe__removable:focus-visible {
+  outline: 2px solid var(--wt-accent-border);
+  outline-offset: 3px;
+  border-radius: var(--v-radius-sm);
+}
+
+/* Faint at rest, definite on approach. Present at rest on purpose: hover
+   does not exist on a phone, and a value nobody can see is removable is
+   just a label. */
+.vibe__removable-x {
+  font-size: 0.82em; line-height: 1;
+  opacity: 0.32;
+  transition: opacity 150ms ease;
+}
+.vibe__removable:hover .vibe__removable-x,
+.vibe__removable:focus-visible .vibe__removable-x { opacity: 1; }
+.vibe__removable:disabled .vibe__removable-x { opacity: 0.18; }
+
+/* ── the example that teaches the box ───────────────────────────────────
+
+   Shown on the first turn only, built from the merchant's own declared
+   vocabulary, and sent through the ordinary turn endpoint like anything
+   typed by hand. From the second turn the contextual chips take this
+   space. */
+.vibe__example {
+  display: flex; align-items: baseline; gap: 9px;
+  width: 100%; text-align: left;
+  margin-bottom: 11px;
+  padding: 11px 13px;
+  border: 1px solid var(--wt-border-2);
+  border-radius: var(--v-radius-sm);
+  background: var(--wt-bg-2);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+.vibe__example:hover { border-color: var(--wt-accent-border); background: var(--wt-accent-soft); }
+.vibe__example-label {
+  flex: none;
+  font-size: 10.5px; font-weight: 650; letter-spacing: 0.09em; text-transform: uppercase;
+  color: var(--wt-text-4);
+}
+.vibe__example-text {
+  font-size: 14px; line-height: 1.45; letter-spacing: -0.006em;
+  color: var(--wt-text-3);
+}
+.vibe__example:hover .vibe__example-text { color: var(--wt-accent-ink); }
+
+.vibe__composer-row { display: flex; gap: 9px; align-items: flex-end; }
+.vibe__input {
+  flex: 1; min-width: 0; resize: none;
+  font: inherit; font-size: 15px; line-height: 1.5;
+  padding: 12px 14px;
+  border: 1px solid var(--wt-border-2);
+  border-radius: var(--v-radius);
+  background: var(--wt-bg); color: var(--wt-text);
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.vibe__input::placeholder { color: var(--wt-text-4); }
+.vibe__input:focus {
+  border-color: var(--wt-accent-border);
+  box-shadow: 0 0 0 3px var(--wt-accent-soft);
+}
+.vibe__send {
+  flex: none; height: 46px; min-width: 46px; padding: 0 16px;
+  border: none; border-radius: var(--v-radius);
+  background: var(--wt-accent-solid); color: #fff;
+  font-size: 14px; font-weight: 550;
+  cursor: pointer;
+  transition: background 150ms ease, opacity 150ms ease, transform 120ms ease;
+}
+.vibe__send:hover:not(:disabled) { background: var(--wt-accent-solid-hover); }
+.vibe__send:active:not(:disabled) { transform: translateY(1px); }
+.vibe__send:disabled { opacity: 0.35; cursor: not-allowed; }
+
+/* ══ COMMERCE CANVAS ══════════════════════════════════════════════════
+ *
+ * Not a cart, not a results list, not an admin panel. A purchase
+ * assembling itself. Two tiers, and the visual weight between them IS
+ * the product law: interpretation is quiet, proven commerce is loud.
+ */
+
+.vibe__canvas { max-width: 620px; }
+
+/* Tier 1 - interpreted. Deliberately unadorned: no border, no card, no
+ * colour. Understanding is not authority. */
+.vibe__stay { margin-bottom: 26px; }
+.vibe__stay-title {
+  font-size: 11px; font-weight: 650; letter-spacing: 0.09em; text-transform: uppercase;
+  color: var(--wt-text-4);
+  margin-bottom: 14px;
+}
+.vibe__stay-empty {
+  margin-top: 6px;
+  font-size: 14px; line-height: 1.5; color: var(--wt-text-4); letter-spacing: -0.005em;
+}
+
+
+/* The full interpreted tier, shown only while nothing has resolved yet.
+   Unadorned on purpose: no border, no card, no colour. Understanding is
+   not authority, so it does not get to look like it. */
+.vibe__headline {
+  font-size: 27px; font-weight: 600; letter-spacing: -0.032em; line-height: 1.15;
+  color: var(--wt-text);
+}
+.vibe__subline {
+  margin-top: 5px;
+  font-size: 14.5px; letter-spacing: -0.006em; color: var(--wt-text-3);
+}
+.vibe__facets { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 15px; }
+.vibe__facet {
+  font-size: 13px; letter-spacing: -0.004em;
+  padding: 6px 12px;
+  border-radius: var(--v-radius-pill);
+  background: var(--wt-bg-2);
+  color: var(--wt-text-2);
+}
+
+/* Cause and effect: a value the last turn actually changed lands, then
+   cools back to rest. It says WHICH choice moved, which is the only
+   reason it is animated at all. */
+@keyframes v-land {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes v-cool {
+  from { background-color: var(--wt-accent-soft-strong); }
+  to   { background-color: var(--wt-bg-2); }
+}
+.vibe__headline--new,
+.vibe__subline--new { animation: v-land 340ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+.vibe__facet--new {
+  animation: v-land 340ms cubic-bezier(0.16, 1, 0.3, 1) both,
+             v-cool 1700ms ease-out 340ms both;
+}
+
+/* Still to decide. Calm, never alarming: these are questions outstanding,
+   not errors. */
+.vibe__pending { margin-bottom: 26px; }
+/* The one question the conversation is about to ask. Sized as a statement
+   rather than a row in a list -- there is no list any more. */
+.vibe__pending-next {
+  margin-top: 6px;
+  font-size: 15px; line-height: 1.45; letter-spacing: -0.01em;
+  color: var(--wt-text-2);
+  max-width: 34ch;
+}
+/* How much is left, stated once and quietly. Enough to feel the shape of
+   the flow; not enough to become a form. */
+.vibe__pending-rest {
+  margin-top: 7px;
+  font-size: 12px; letter-spacing: -0.002em;
+  color: var(--wt-text-4);
+}
+
+/* Provenance, stated once, beside the thing it vouches for. Sized as a
+   chip rather than a badge so it reads as a fact about the offer, not a
+   decoration on it. */
+.vibe__verified {
+  display: inline-flex; align-items: center; gap: 5px;
+  flex: none;
+  font-size: 11px; font-weight: 600; letter-spacing: -0.002em;
+  padding: 4px 10px 4px 8px;
+  border-radius: var(--v-radius-pill);
+  color: var(--wt-accent-ink);
+  background: var(--wt-accent-soft-strong);
+  border: 1px solid var(--wt-accent-border);
+  white-space: nowrap;
+}
+/* Explicit, and load-bearing: the SVG has a viewBox and no intrinsic
+   size, so without this it expands to fill the flex line. */
+.vibe__verified svg { width: 12px; height: 12px; flex: none; }
+
+/* ── the buyer's request, once commerce has resolved ───────────────────
+
+   The interpreted tier compressed to one line. It stays on the canvas
+   because the distinction between what a buyer asked for and what the
+   merchant's rules resolved is the product law -- a canvas showing only
+   the offer would have quietly dropped half of it.
+
+   It just stops competing. Small, unfilled, no card, set above the offer
+   as a caption is set above a plate. Understanding is still not
+   authority, and now it does not look like it either. */
+.vibe__request {
+  margin-bottom: 18px;
+}
+.vibe__request-label {
+  font-size: 11px; font-weight: 500; letter-spacing: 0.01em;
+  color: var(--wt-text-4);
+  margin-bottom: 3px;
+}
+.vibe__request-line {
+  font-size: 14px; line-height: 1.5; letter-spacing: -0.006em;
+  color: var(--wt-text-3);
+}
+.vibe__request-sep { color: var(--wt-text-4); }
+.vibe__request-part:hover { color: var(--wt-accent-ink); }
+
+/* The label row that carries undo. Undo is the quietest control on the
+   canvas and stays that way: taking a change back should cost nothing and
+   should not be advertised as a rescue. */
+.vibe__request-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+}
+.vibe__undo {
+  flex: none;
+  appearance: none; border: 0; margin: 0; padding: 2px 0;
+  background: none;
+  font: inherit; font-size: 12px; letter-spacing: -0.004em;
+  color: var(--wt-text-4);
+  cursor: pointer;
+  transition: color 150ms ease;
+}
+.vibe__undo:hover { color: var(--wt-accent-ink); }
+.vibe__undo:disabled { opacity: 0.4; cursor: default; }
+.vibe__undo:focus-visible {
+  outline: 2px solid var(--wt-accent-border);
+  outline-offset: 3px; border-radius: var(--v-radius-sm);
+}
+
+/* The full tier's values, same treatment scaled to their own type size. */
+.vibe__headline-value:hover,
+.vibe__subline-value:hover { color: var(--wt-accent-ink); }
+.vibe__headline-value .vibe__removable-x { font-size: 0.5em; }
+.vibe__facet.vibe__removable:hover {
+  background: var(--wt-accent-soft);
+  color: var(--wt-accent-ink);
+}
+
+/* Tier 2 - resolved commerce. The one element on the canvas that earns
+   elevation, an accent edge and real weight.
+
+   `overflow: hidden` is load-bearing now rather than defensive: the image
+   runs to the card's own edge, so the card is what clips it to the
+   radius. Padding moved to `.vibe__offer-body`, because a full-bleed
+   image cannot live inside a padded box. */
+.vibe__offer {
+  border: 1px solid var(--wt-accent-border);
+  border-radius: var(--v-radius);
+  background: var(--wt-bg);
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(20,20,27,.05), 0 18px 44px -24px var(--wt-accent-glow);
+  animation: v-emerge 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes v-emerge {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* ── the resolved offering's image ───────────────────────────────────
+
+   THE PRODUCT LEADS. Full-bleed to the card edge, not inset under a
+   label: what the merchant resolved is the subject of this card, not an
+   illustration attached to a receipt.
+
+   Two stacked layers cross-fade so a reprice never blanks the frame. The
+   incoming layer settles from a hair under full size -- enough to read as
+   arriving, small enough that it never pulls attention off the number
+   below it. No overshoot; nothing here was thrown. */
+.vibe__offer-media {
+  position: relative;
+  display: block;
+  margin: 0;
+  /* SIZED BY THE VERTICAL BUDGET, NOT BY A FIXED RATIO.
+
+     A fixed aspect ratio ties the image's height to the canvas WIDTH,
+     which is the one dimension that was never the constraint. The
+     constraint is height: the product, the configuration, the total and
+     the button have to arrive together, and at 16:10 the button landed
+     269px below a 720px fold. So the frame takes a share of the viewport
+     instead, and the resulting ratio is an OUTPUT of that budget rather
+     than a number chosen in advance.
+
+     Two rules, because the frame has two failure modes.
+
+     `aspect-ratio` sets the SHAPE, and it is what a narrow container gets:
+     on a phone the card is 341px wide, and a pure height budget there
+     produced a 1.17:1 near-square -- neither landscape nor portrait, and
+     not a frame anyone would choose. 3:2 is a photographic ratio and the
+     merchant's own photography sits in it properly.
+
+     `max-height` then enforces the vertical BUDGET, which is what a wide
+     but short container gets: at 618px the same ratio would want 412px of
+     height and bury the button again, so the cap takes over. The floor
+     stops the frame collapsing to a strip on a short window; the ceiling
+     stops it swallowing a tall one, where extra height would keep going to
+     the image long after the image stopped needing it.
+
+     The result is an OUTPUT of those constraints rather than a number
+     chosen in advance: about 2.4:1 on a 720px laptop, 1.9:1 on a large
+     display, 3:2 on a phone. Cinematic where space is tight, generous
+     where it is not, and never at the cost of the number. */
+  /* `width` is stated explicitly and is load-bearing. With an auto width,
+     a box carrying both `aspect-ratio` and a clamping `max-height` keeps
+     the ratio by SHRINKING ITS WIDTH -- 618px of full-bleed image became
+     389px floating in the card. A definite width makes the ratio drive
+     height only, which is what is wanted, and lets max-height cap that
+     height without the frame narrowing. */
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  max-height: clamp(180px, 36vh, 320px);
+  background: var(--wt-bg-2);
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: calc(var(--v-radius) - 1px) calc(var(--v-radius) - 1px) 0 0;
+}
+.vibe__offer-media-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%; height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.vibe__offer-media-layer--in {
+  animation: v-media-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  z-index: 1;
+}
+.vibe__offer-media-layer--out {
+  animation: v-media-out 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  z-index: 0;
+}
+@keyframes v-media-in {
+  from { opacity: 0; transform: scale(1.012); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes v-media-out {
+  from { opacity: 1; }
+  to   { opacity: 0; }
+}
+
+.vibe__offer-body { padding: 20px 22px 22px; }
+
+/* ── the resolved offering, as one object ─────────────────────────────
+
+   The name and its provenance sit ON the product rather than in a strip
+   beneath it. Two reasons, and neither is decoration: it gives the card
+   one subject instead of an image followed by a label about the image,
+   and it returns 42px to the space between the total and the button --
+   which is the whole point of this pass.
+
+   The scrim is a solid gradient layer, not a tint on the text. Merchant
+   photography is arbitrary: a caption legible over a dark lagoon vanishes
+   over white sand. Putting the contrast in the layer means the type never
+   has to be adjusted for whichever picture the resolver chose. */
+.vibe__offer-hero { position: relative; isolation: isolate; }
+
+.vibe__offer-head--over {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  z-index: 2;
+  align-items: flex-end;
+  margin-bottom: 0;
+  padding: 44px 18px 15px;
+  background: linear-gradient(
+    to top,
+    rgba(14, 14, 20, 0.74) 0%,
+    rgba(14, 14, 20, 0.52) 38%,
+    rgba(14, 14, 20, 0) 100%
+  );
+  pointer-events: none;
+}
+.vibe__offer-head--over .vibe__offer-subject {
+  color: #fff;
+  /* Slightly heavier and marginally looser than the same name set on
+     paper. Type over a photograph needs both to hold its edges. */
+  font-weight: 650;
+  letter-spacing: -0.018em;
+  text-shadow: 0 1px 12px rgba(14, 14, 20, 0.45);
+}
+/* The mark keeps its accent identity but gains its own opaque ground, so
+   it reads as the same chip it is in the body -- not a translucent panel
+   floating on a translucent panel. */
+.vibe__offer-head--over .vibe__verified {
+  color: var(--wt-accent-ink);
+  background: var(--wt-bg);
+  border-color: transparent;
+  box-shadow: 0 1px 10px rgba(14, 14, 20, 0.28);
+}
+
+@media (prefers-contrast: more) {
+  .vibe__offer-head--over {
+    background: linear-gradient(
+      to top,
+      rgba(14, 14, 20, 0.92) 0%,
+      rgba(14, 14, 20, 0.78) 42%,
+      rgba(14, 14, 20, 0.28) 100%
+    );
+  }
+  .vibe__offer-head--over .vibe__offer-subject { text-shadow: none; }
+}
+
+/* Name and provenance on one line, directly under the image. The name is
+   the largest text in the card after the total, because those two are
+   what the buyer is actually deciding between. */
+.vibe__offer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 16px;
+}
+.vibe__offer-subject {
+  font-size: 21px; font-weight: 600; letter-spacing: -0.021em; line-height: 1.2;
+  color: var(--wt-text);
+  min-width: 0;
+}
+
+/* ── line items ───────────────────────────────────────────────────────
+
+   No rule between rows. Spacing groups them, which is quieter and lets
+   the total's single rule mean something: it is now the only horizontal
+   line in the card, so it reads as the sum rather than as one more
+   divider among several. */
+.vibe__line {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 16px;
+  padding: 7px 0;
+  animation: v-line-in 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--v-line-index, 0) * 45ms);
+}
+@keyframes v-line-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: none; }
+}
+.vibe__line-name {
+  font-size: 14.5px; letter-spacing: -0.008em; color: var(--wt-text-2);
+}
+.vibe__line-basis {
+  display: block; margin-top: 1px;
+  font-size: 12px; color: var(--wt-text-4);
+}
+.vibe__line-amount {
+  font-family: var(--font-zolofy-mono, ui-monospace, monospace);
+  font-size: 14px; font-variant-numeric: tabular-nums;
+  color: var(--wt-text-2); white-space: nowrap;
+}
+
+.vibe__total {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 16px;
+  margin-top: 16px; padding-top: 17px;
+  border-top: 1px solid var(--wt-border-2);
+}
+.vibe__total-label {
+  font-size: 11px; font-weight: 650; letter-spacing: 0.09em; text-transform: uppercase;
+  color: var(--wt-text-3);
+}
+.vibe__total-amount {
+  font-family: var(--font-zolofy-mono, ui-monospace, monospace);
+  font-size: 31px; font-weight: 600; letter-spacing: -0.028em;
+  /* Large type takes tight leading. Inherited 1.5 put 15px of empty air
+     around a single line of numerals and pushed everything under it down
+     for nothing. */
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  color: var(--wt-text);
+}
+@keyframes v-reprice {
+  0%   { opacity: 0; transform: translateY(6px); }
+  100% { opacity: 1; transform: none; }
+}
+.vibe__total-amount--changed { animation: v-reprice 400ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+
+.vibe__basis {
+  margin-top: 13px;
+  font-size: 12.5px; line-height: 1.5; color: var(--wt-text-3);
+}
+
+/* Withdrawn offer. A configuration that needs adjusting, not a failure. */
+.vibe__adjust {
+  border: 1px solid var(--wt-border-2);
+  border-radius: var(--v-radius);
+  background: var(--wt-bg);
+  padding: 20px 21px;
+  animation: v-emerge 340ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.vibe__adjust-title {
+  font-size: 15.5px; font-weight: 600; letter-spacing: -0.018em; color: var(--wt-text);
+}
+.vibe__adjust-body {
+  margin-top: 7px; font-size: 13.5px; line-height: 1.55; color: var(--wt-text-2); max-width: 48ch;
+}
+
+/* Technical detail, available but never on the surface. */
+.vibe__details { margin-top: 15px; }
+.vibe__details summary {
+  cursor: pointer; list-style: none;
+  font-size: 12.5px; color: var(--wt-text-3);
+  transition: color 150ms ease;
+}
+.vibe__details summary::-webkit-details-marker { display: none; }
+.vibe__details summary:hover { color: var(--wt-accent-ink); }
+.vibe__details-body {
+  margin-top: 11px; padding-top: 13px;
+  border-top: 1px solid var(--wt-border);
+  display: flex; flex-direction: column; gap: 9px;
+}
+.vibe__detail-label {
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase;
+  color: var(--wt-text-4);
+}
+.vibe__detail-value {
+  font-family: var(--font-zolofy-mono, ui-monospace, monospace);
+  font-size: 11.5px; line-height: 1.6; color: var(--wt-text-3); word-break: break-all;
+}
+
+/* ── CTA ──────────────────────────────────────────────────────────── */
+
+.vibe__cta {
+  display: block; width: 100%; margin-top: 18px;
+  border: none; border-radius: var(--v-radius);
+  background: var(--wt-accent-solid); color: #fff;
+  font-size: 15.5px; font-weight: 600; letter-spacing: -0.012em;
+  padding: 16px 20px; cursor: pointer;
+  transition: background 150ms ease, transform 120ms ease, opacity 150ms ease;
+}
+.vibe__cta:hover:not(:disabled) { background: var(--wt-accent-solid-hover); }
+.vibe__cta:active:not(:disabled) { transform: translateY(1px); }
+.vibe__cta:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.vibe__caveat {
+  margin-top: 11px;
+  font-size: 12px; line-height: 1.5; color: var(--wt-text-4);
+}
+
+/* ── the reveal: how this was built ───────────────────────────────── */
+
+.vibe__reveal { margin-top: 26px; }
+.vibe__reveal summary {
+  cursor: pointer; list-style: none;
+  font-size: 13.5px; font-weight: 550; color: var(--wt-accent-ink);
+  transition: color 150ms ease;
+}
+.vibe__reveal summary::-webkit-details-marker { display: none; }
+.vibe__reveal summary:hover { color: var(--wt-accent-solid); }
+
+.vibe__proof { margin-top: 17px; }
+.vibe__proof-claim {
+  font-size: 17px; font-weight: 600; letter-spacing: -0.022em; color: var(--wt-text);
+  margin-bottom: 17px;
+}
+.vibe__step { position: relative; padding: 0 0 20px 22px; }
+.vibe__step:last-of-type { padding-bottom: 6px; }
+.vibe__step::before {
+  content: ''; position: absolute; left: 3px; top: 6px;
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--wt-border-3);
+}
+.vibe__step:last-of-type::before { background: var(--wt-accent-solid); }
+.vibe__step::after {
+  content: ''; position: absolute; left: 6px; top: 16px; bottom: 0;
+  width: 1px; background: var(--wt-border-2);
+}
+.vibe__step:last-of-type::after { display: none; }
+.vibe__step-label {
+  font-size: 10.5px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--wt-text-4);
+}
+.vibe__step-body {
+  margin-top: 4px; font-size: 13.5px; line-height: 1.5; color: var(--wt-text-2);
+}
+.vibe__step-body em { font-style: normal; color: var(--wt-text); }
+.vibe__build {
+  display: inline-block; margin-top: 15px;
+  font-size: 13.5px; font-weight: 600; color: var(--wt-accent-ink);
+  text-decoration: underline; text-decoration-color: var(--wt-accent-border);
+  text-underline-offset: 4px;
+}
+.vibe__build:hover { text-decoration-color: var(--wt-accent-solid); }
+
+/* ── MOBILE ────────────────────────────────────────────────────────
+ *
+ * Conversation is the whole view. The commercial state never scrolls
+ * away: it lives in a persistent dock, one tap from the full canvas.
+ */
+
+.vibe__dock, .vibe__sheet, .vibe__scrim { display: none; }
+
+@media (max-width: 1000px) {
+  .vibe__split { grid-template-columns: minmax(0, 1fr); }
+  .vibe__left {
+    position: static;
+    max-height: none;
+    min-height: 100dvh;
+    border-right: none;
+    /* room for the dock */
+    padding-bottom: 78px;
+  }
+  .vibe__right { display: none; }
+
+  .vibe__thread { max-height: none; }
+
+  .vibe__dock {
+    display: block;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 60;
+    width: 100%;
+    border: none; border-top: 1px solid var(--wt-border);
+    background: color-mix(in srgb, var(--wt-bg) 94%, transparent);
+    backdrop-filter: blur(14px);
+    padding: 11px 16px calc(11px + env(safe-area-inset-bottom, 0px));
+    text-align: left; cursor: pointer;
+    font: inherit;
+  }
+  .vibe__dock-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .vibe__dock-what {
+    font-size: 13.5px; font-weight: 550; letter-spacing: -0.01em; color: var(--wt-text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .vibe__dock-sub { margin-top: 1px; font-size: 11.5px; color: var(--wt-text-4); }
+  .vibe__dock-amount {
+    flex: none;
+    font-family: var(--font-zolofy-mono, ui-monospace, monospace);
+    font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums;
+    color: var(--wt-text);
+  }
+  .vibe__dock-open {
+    flex: none; font-size: 11.5px; font-weight: 600; color: var(--wt-accent-ink);
+    white-space: nowrap;
+  }
+
+  .vibe__scrim {
+    display: block; position: fixed; inset: 0; z-index: 70;
+    background: rgba(20, 20, 27, 0.38);
+    animation: v-fade 200ms ease both;
+    border: none; width: 100%;
+  }
+  @keyframes v-fade { from { opacity: 0; } to { opacity: 1; } }
+
+  .vibe__sheet {
+    display: block;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 71;
+    max-height: 88dvh; overflow-y: auto; overscroll-behavior: contain;
+    background: var(--wt-bg-2);
+    border-top-left-radius: 22px; border-top-right-radius: 22px;
+    padding: 10px 16px calc(28px + env(safe-area-inset-bottom, 0px));
+    box-shadow: 0 -18px 50px -20px rgba(20, 20, 27, 0.3);
+    animation: v-sheet 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  @keyframes v-sheet { from { transform: translateY(100%); } to { transform: none; } }
+  .vibe__grabber {
+    width: 38px; height: 4px; border-radius: 999px;
+    background: var(--wt-border-3);
+    margin: 0 auto 16px;
+  }
+  .vibe__sheet-close {
+    display: block; width: 100%; margin-top: 18px;
+    border: 1px solid var(--wt-border-2); border-radius: var(--v-radius);
+    background: var(--wt-bg); color: var(--wt-text-2);
+    font: inherit; font-size: 14px; font-weight: 550;
+    padding: 12px; cursor: pointer;
+  }
+}
+
+@media (max-width: 560px) {
+  .vibe { --v-rail: 15px; }
+  .vibe__headline { font-size: 24px; }
+  .vibe__total-amount { font-size: 27px; }
+}
+
+/* ── reduced motion: every animation collapses, nothing is lost ────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .vibe__dot,
+  .vibe__facet--new,
+  .vibe__headline--new,
+  .vibe__subline--new,
+  .vibe__offer,
+  .vibe__adjust,
+  .vibe__total-amount--changed,
+  .vibe__sheet,
+  .vibe__scrim { animation: none !important; }
+  /* The image still CHANGES -- it just stops moving. The outgoing layer is
+     dropped outright rather than cross-faded, so the swap is instant and
+     there is no scale to induce motion. Nothing is lost: the correct
+     picture for the resolved offering is still what ends up on screen. */
+  .vibe__offer-media-layer--in { animation: none !important; }
+  .vibe__offer-media-layer--out { display: none !important; }
+  /* Lines still change; they simply stop sliding in. The stagger existed
+     to show WHICH lines moved, and content still says that. */
+  .vibe__line { animation: none !important; }
+  .vibe__chip:active,
+  .vibe__send:active,
+  .vibe__cta:active { transform: none; }
+  .vibe * { transition-duration: 1ms !important; }
+}

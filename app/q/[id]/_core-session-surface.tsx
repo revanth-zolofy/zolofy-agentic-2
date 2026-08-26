@@ -35,10 +35,22 @@ import {
   getCoreMandate,
   getCoreQuote,
   getCoreSessionTrace,
+  getPublicMerchantBrand,
+  type PublicMerchantBrand,
 } from '../../opencommerce/_lib/core-api-client';
 import CommerceTraceTimeline, { effectiveMandateStatus } from '../../opencommerce/_components/commerce-trace-timeline';
 
+/* The fallback identity for a merchant who has set no accent of their own.
+ * Never a Zolofy purple: an offer with no branding should read as neutral
+ * and unbranded, not as OUR document. */
 const ACCENT = '#18181b';
+
+/** `#rgb` / `#rrggbb` only. The value reaches an inline `style`, so an
+ *  unvalidated string here would be a CSS injection point on a public
+ *  page — and a merchant's accent is not worth that. */
+function safeAccent(value: string | undefined): string {
+  return value !== undefined && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(value) ? value : ACCENT;
+}
 
 type LoadState =
   | { readonly kind: 'loading' }
@@ -73,9 +85,23 @@ function formatInstant(value: string): string {
   });
 }
 
+/**
+ * Present a stored input value readably.
+ *
+ * Deliberately a formatting transform of the value itself — `water_villa`
+ * becomes `Water villa` — and NOT a lookup of the merchant's display name
+ * for that option. A Quote is bound to one exact contract version, and the
+ * merchant may have republished since; borrowing a label from whatever is
+ * published now could silently rename what this buyer actually agreed to.
+ * Reformatting the stored token cannot misrepresent it.
+ */
 function formatInputValue(value: unknown): string {
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
   if (value === null || value === undefined) return '—';
+  if (typeof value === 'string' && /^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(value)) {
+    const spaced = value.replace(/_/g, ' ');
+    return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+  }
   return String(value);
 }
 
@@ -107,6 +133,7 @@ function Notice({
 export default function CoreSessionSurface({ sessionId }: { readonly sessionId: string }) {
   const [merchantId, setMerchantId] = useState<string | null>(null);
   const [load, setLoad] = useState<LoadState>({ kind: 'loading' });
+  const [brand, setBrand] = useState<PublicMerchantBrand | null>(null);
   const [action, setAction] = useState<ActionState>({ kind: 'idle' });
   const [hasGrant, setHasGrant] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -201,6 +228,22 @@ export default function CoreSessionSurface({ sessionId }: { readonly sessionId: 
     })();
     return () => { cancelled = true; };
   }, [merchantId, refresh]);
+
+  /* The merchant's identity, fetched beside the offer rather than as part
+   * of it. Presentation is mutable and hashless; a Quote is frozen at its
+   * contract version. Loading them separately is what keeps a logo from
+   * ever looking like part of what the buyer agreed to. Failure is silent
+   * by construction -- `getPublicMerchantBrand` returns null -- because a
+   * missing logo must never cost a buyer their offer. */
+  useEffect(() => {
+    if (merchantId === null) return;
+    let cancelled = false;
+    void (async () => {
+      const found = await getPublicMerchantBrand(merchantId);
+      if (!cancelled) setBrand(found);
+    })();
+    return () => { cancelled = true; };
+  }, [merchantId]);
 
   /* Expiry is derived, so the countdown must be driven by a live clock. */
   useEffect(() => {
@@ -309,7 +352,7 @@ export default function CoreSessionSurface({ sessionId }: { readonly sessionId: 
   const rejected = quote !== null && quote.status === 'rejected';
 
   return (
-    <Shell merchantId={merchant}>
+    <Shell merchantId={merchant} brand={brand}>
       <div className="flex items-baseline justify-between gap-3">
         <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-zinc-950">
           {mandateSpent ? 'Offer completed' : authorized ? 'Offer authorized' : 'Your offer'}
@@ -322,7 +365,7 @@ export default function CoreSessionSurface({ sessionId }: { readonly sessionId: 
         )}
       </div>
       <p className="mt-2 text-[14.5px] leading-relaxed text-zinc-500">
-        Priced by {merchant}&apos;s own rules. Nothing here was estimated by an AI.
+        Priced by {brand?.display_name ?? merchant}&apos;s own rules. Nothing here was estimated by an AI.
       </p>
 
       {/* ── state: no quote resolved ── */}
@@ -414,7 +457,14 @@ export default function CoreSessionSurface({ sessionId }: { readonly sessionId: 
 
           <Card title="How this was priced">
             <div className="divide-y divide-zinc-100">
-              {quote.line_items.map((line) => (
+              {quote.line_items.filter((line) => !(
+                /* A zero line whose own quantity input is zero did not
+                 * apply to this buyer at all — e.g. a per-child rate with
+                 * no children. A zero line with a real quantity IS
+                 * information ("included") and stays. */
+                line.amount.amount_minor === 0
+                && line.quantity_inputs.some((key) => quote.inputs[key] === 0)
+              )).map((line) => (
                 <div key={line.line_id} className="flex items-baseline justify-between gap-4 px-5 py-3">
                   <span className="min-w-0">
                     <span className="block text-[14.5px] text-zinc-900">{line.name}</span>
@@ -486,7 +536,7 @@ export default function CoreSessionSurface({ sessionId }: { readonly sessionId: 
             onClick={() => void authorize()}
             disabled={action.kind === 'authorizing'}
             className="inline-flex h-12 w-full items-center justify-center rounded-lg px-5 text-[15px] font-medium text-white transition-opacity disabled:cursor-not-allowed disabled:opacity-60"
-            style={{ backgroundColor: ACCENT }}
+            style={{ backgroundColor: safeAccent(brand?.accent_color) }}
           >
             {action.kind === 'authorizing' ? 'Authorizing…' : 'Authorize'}
           </button>
@@ -530,29 +580,76 @@ function Row({
   );
 }
 
-function Shell({ children, merchantId }: { children: React.ReactNode; merchantId?: string }) {
+/**
+ * The merchant's own masthead.
+ *
+ * THIS IS THEIR OFFER, NOT OUR DOCUMENT. Everything identifying in this
+ * header comes from that one merchant's Business Profile -- their name,
+ * their location, their logo, their cover, their accent. A merchant who
+ * has set none of it keeps the neutral treatment this page always had:
+ * their slug and a typographic mark, never a stock photo and never
+ * another business's identity.
+ *
+ * Zolofy is named once, small, at the foot of the page. The runtime that
+ * priced this offer is worth stating; it is not worth the masthead.
+ */
+function Shell({
+  children, merchantId, brand,
+}: {
+  children: React.ReactNode;
+  merchantId?: string;
+  brand?: PublicMerchantBrand | null;
+}) {
+  const name = brand?.display_name ?? merchantId;
+  const accent = safeAccent(brand?.accent_color);
   return (
     <main className="min-h-dvh bg-[#FAFAF9] text-zinc-950 antialiased">
       {merchantId !== undefined && (
         <header className="border-b border-zinc-200 bg-white">
+          {/* Cover art, when the merchant supplied one. Cropped to the 3:1
+            * the Merchant Lab recommends, so what they designed for is what
+            * renders. A thin accent rule under it carries their colour into
+            * the page without tinting text or chrome. */}
+          {brand?.cover_image !== undefined && (
+            <div className="relative">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={brand.cover_image}
+                alt=""
+                className="block h-full w-full object-cover"
+                style={{ aspectRatio: '3 / 1' }}
+              />
+              <div className="h-[3px] w-full" style={{ backgroundColor: accent }} aria-hidden />
+            </div>
+          )}
           <div className="mx-auto flex max-w-2xl items-center gap-3 px-5 py-5">
             <span
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[14px] font-semibold text-white"
-              style={{ backgroundColor: ACCENT }}
+              className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full text-[14px] font-semibold text-white"
+              style={brand?.logo_image === undefined ? { backgroundColor: accent } : undefined}
               aria-hidden
             >
-              {merchantId.trim().charAt(0).toUpperCase() || '?'}
+              {brand?.logo_image === undefined
+                ? (name ?? merchantId).trim().charAt(0).toUpperCase() || '?'
+                /* eslint-disable-next-line @next/next/no-img-element */
+                : <img src={brand.logo_image} alt="" className="h-full w-full object-cover" />}
             </span>
             <span className="min-w-0">
               <span className="block truncate text-[16px] font-semibold tracking-[-0.01em] text-zinc-950">
-                {merchantId}
+                {name}
               </span>
-              <span className="block truncate text-[12.5px] text-zinc-400">OpenCommerce offer</span>
+              <span className="block truncate text-[12.5px] text-zinc-400">
+                {brand?.location ?? 'OpenCommerce offer'}
+              </span>
             </span>
           </div>
         </header>
       )}
       <div className="mx-auto max-w-2xl px-5 py-9">{children}</div>
+      {merchantId !== undefined && (
+        <p className="mx-auto max-w-2xl px-5 pb-9 text-[11px] font-medium uppercase tracking-[0.09em] text-zinc-400">
+          Powered by Zolofy
+        </p>
+      )}
     </main>
   );
 }

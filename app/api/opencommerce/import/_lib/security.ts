@@ -18,10 +18,17 @@ export class ImportError extends Error {
 /* ── auth ── */
 
 export function requireAuth(req: Request): void {
-  const secret = process.env.OC_IMPORT_PASSWORD || process.env.NEXT_PUBLIC_ADMIN_PASSWORD;
+  /* SERVER-ONLY, with no `NEXT_PUBLIC_` fallback.
+   *
+   * This used to fall back to `NEXT_PUBLIC_ADMIN_PASSWORD`. Anything with
+   * that prefix is inlined into the client bundle at build time, so on a
+   * deployment relying on the fallback the "secret" guarding this
+   * SSRF-capable import pipeline was readable by viewing source. A
+   * missing secret must fail closed instead. */
+  const secret = process.env.OC_IMPORT_PASSWORD;
   if (!secret) {
     throw new ImportError(503, 'auth_not_configured',
-      'Import auth is not configured. Set OC_IMPORT_PASSWORD (or NEXT_PUBLIC_ADMIN_PASSWORD) in the environment.');
+      'Import auth is not configured. Set the server-only OC_IMPORT_PASSWORD in the environment.');
   }
   const provided = req.headers.get('x-oc-import-key') ?? '';
   const a = createHash('sha256').update(provided).digest();

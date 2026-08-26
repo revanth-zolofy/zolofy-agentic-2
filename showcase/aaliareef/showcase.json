@@ -1,0 +1,1258 @@
+{
+  "bundle_version": 1,
+  "merchant_id": "aaliareef",
+  "exported_at": "2026-08-26T04:25:12.086Z",
+  "merchant": {
+    "created_at": "2026-08-23T18:14:43.454Z",
+    "updated_at": "2026-08-25T17:27:37.133Z"
+  },
+  "profile": {
+    "document": {
+      "location": "Dhaalu Atoll, Maldives",
+      "description": "A private island escape in the Maldives with overwater villas, turquoise lagoons and tailored island experiences for couples and families.",
+      "website_url": "https://example.com",
+      "accent_color": "#0f8f86",
+      "display_name": "Aalia Reef Maldives",
+      "vibe_enabled": true,
+      "logo_image_url": "/api/opencommerce/core/merchants/aaliareef/assets/sha256%3A7068a633d921aacb13604acb03be9d5487314fda2a177247de2e9c5f70b82e5b",
+      "offering_media": {
+        "off_fwr4dr": {
+          "image_url": "/api/opencommerce/core/merchants/aaliareef/assets/sha256%3Aee180bd236d56eaecfbd87f268d1ad59a574c07334a56e00ea1cdc9fea85e922"
+        },
+        "off_trdlw9": {
+          "image_url": "/api/opencommerce/core/merchants/aaliareef/assets/sha256%3A72318d6c80a0055a71fb9ba2780d8a1d569dc92d6aa8b4e8e38485dea128800a"
+        },
+        "off_xfjk1o": {
+          "image_url": "/api/opencommerce/core/merchants/aaliareef/assets/sha256%3Ab7de06879cf6ba1307f2fa33310b8f324e913c1a563f84726dfc464cb291e995"
+        }
+      },
+      "cover_image_url": "/api/opencommerce/core/merchants/aaliareef/assets/sha256%3A1d5dab821d25fc841c17c09dbc88f2f17d7cc4cfedaf9565eb2c6e6c1e9ceb1e"
+    },
+    "revision": 7
+  },
+  "published_contract": {
+    "contract_id": "oc:aaliareef:main",
+    "version": 9,
+    "schema_version": "opencommerce.contract/v0",
+    "contract_hash": "sha256:4dbb956264c24ebe9ed191538b43c6a9f966005725c9211aabe97f957196773a",
+    "document": {
+      "rules": [
+        {
+          "id": "rule_9cgzyf",
+          "type": "require_offering",
+          "offering_type": "type_yt1dds"
+        },
+        {
+          "id": "rule_uxj49s",
+          "op": "eq",
+          "type": "filter_offerings",
+          "field": "villa_code",
+          "input": "villa",
+          "offering_type": "type_yt1dds"
+        },
+        {
+          "id": "rule_15f354",
+          "op": "gte",
+          "type": "filter_offerings",
+          "field": "max_adults",
+          "input": "adults",
+          "offering_type": "type_yt1dds"
+        },
+        {
+          "id": "rule_sw3q1y",
+          "op": "gte",
+          "type": "filter_offerings",
+          "field": "max_children",
+          "input": "children",
+          "offering_type": "type_yt1dds"
+        },
+        {
+          "id": "rule_5nl4o4",
+          "op": "lte",
+          "type": "filter_offerings",
+          "field": "min_nights",
+          "input": "nights",
+          "offering_type": "type_yt1dds"
+        },
+        {
+          "id": "rule_0a8ilx",
+          "type": "require_offering",
+          "offering_type": "type_bkhq4n"
+        },
+        {
+          "id": "rule_j41zg8",
+          "op": "eq",
+          "type": "filter_offerings",
+          "field": "meal_code",
+          "input": "meal_plan",
+          "offering_type": "type_bkhq4n"
+        },
+        {
+          "id": "rule_hncynj",
+          "type": "enable_when",
+          "input": "airport_transfer",
+          "offering_type": "type_igfrzu"
+        },
+        {
+          "id": "rule_kshfft",
+          "type": "enable_when",
+          "input": "snorkeling",
+          "offering_type": "type_lkxr4f"
+        },
+        {
+          "id": "rule_iskywf",
+          "type": "enable_when",
+          "input": "diving",
+          "offering_type": "type_gyi0ly"
+        },
+        {
+          "id": "rule_6cwi1h",
+          "type": "enable_when",
+          "input": "sunset_cruise",
+          "offering_type": "type_e1i3s7"
+        },
+        {
+          "id": "rule_vldvoz",
+          "type": "enable_when",
+          "input": "spa",
+          "offering_type": "type_rp1q8o"
+        }
+      ],
+      "trust": [],
+      "inputs": [
+        {
+          "key": "nights",
+          "max": 14,
+          "min": 1,
+          "type": "integer",
+          "label": "Nights",
+          "prompt": "How many nights would you like to stay?",
+          "required": true
+        },
+        {
+          "key": "adults",
+          "max": 3,
+          "min": 1,
+          "type": "integer",
+          "label": "Adults",
+          "prompt": "How many adults are travelling?",
+          "required": true
+        },
+        {
+          "key": "children",
+          "max": 2,
+          "min": 0,
+          "type": "integer",
+          "label": "Children",
+          "prompt": "How many children are travelling?",
+          "required": true
+        },
+        {
+          "key": "villa",
+          "type": "select",
+          "label": "Villa",
+          "prompt": "Which villa would you like â€” Beach Villa, Water Villa or Pool Water Villa?",
+          "options": [
+            "beach_villa",
+            "water_villa",
+            "pool_water_villa"
+          ],
+          "required": true
+        },
+        {
+          "key": "meal_plan",
+          "type": "select",
+          "label": "Meal plan",
+          "prompt": "Which meal plan would you like â€” Breakfast, Half Board or Full Board?",
+          "options": [
+            "breakfast",
+            "half_board",
+            "full_board"
+          ],
+          "required": true
+        },
+        {
+          "key": "airport_transfer",
+          "type": "boolean",
+          "label": "Airport transfer",
+          "prompt": "Would you like the seaplane transfer?",
+          "required": false
+        },
+        {
+          "key": "snorkeling",
+          "type": "boolean",
+          "label": "Snorkeling",
+          "prompt": "Would you like to add guided snorkeling?",
+          "required": false
+        },
+        {
+          "key": "diving",
+          "type": "boolean",
+          "label": "Diving",
+          "prompt": "Would you like to add a dive?",
+          "required": false
+        },
+        {
+          "key": "sunset_cruise",
+          "type": "boolean",
+          "label": "Sunset cruise",
+          "prompt": "Would you like to add a sunset cruise?",
+          "required": false
+        },
+        {
+          "key": "spa",
+          "type": "boolean",
+          "label": "Spa",
+          "prompt": "Would you like to add a spa treatment?",
+          "required": false
+        }
+      ],
+      "status": "published",
+      "pricing": [
+        {
+          "id": "price_iueo44",
+          "selection": "sole_match",
+          "unit_note": "/ night",
+          "base_field": "base_rate",
+          "offering_type": "type_yt1dds",
+          "quantity_inputs": [
+            "nights"
+          ]
+        },
+        {
+          "id": "price_gehq8n",
+          "unit_note": "/ adult / night",
+          "base_field": "adult_rate",
+          "offering_type": "type_bkhq4n",
+          "quantity_inputs": [
+            "adults",
+            "nights"
+          ]
+        },
+        {
+          "id": "price_12pcu0",
+          "unit_note": "/ child / night",
+          "base_field": "child_rate",
+          "offering_type": "type_bkhq4n",
+          "quantity_inputs": [
+            "children",
+            "nights"
+          ]
+        },
+        {
+          "id": "price_neoudh",
+          "base_field": "price",
+          "offering_type": "type_igfrzu"
+        },
+        {
+          "id": "price_sz3o8j",
+          "base_field": "price",
+          "offering_type": "type_lkxr4f",
+          "quantity_inputs": [
+            "adults"
+          ]
+        },
+        {
+          "id": "price_tmnpl6",
+          "base_field": "price",
+          "offering_type": "type_gyi0ly",
+          "quantity_inputs": [
+            "adults"
+          ]
+        },
+        {
+          "id": "price_mq17tz",
+          "base_field": "price",
+          "offering_type": "type_e1i3s7",
+          "quantity_inputs": [
+            "adults"
+          ]
+        },
+        {
+          "id": "price_g1qyzv",
+          "base_field": "price",
+          "offering_type": "type_rp1q8o",
+          "quantity_inputs": [
+            "adults"
+          ]
+        }
+      ],
+      "version": 9,
+      "metadata": {
+        "audit_probe": "deployment-readiness-audit-2026-08-25"
+      },
+      "policies": [],
+      "offerings": {
+        "items": [
+          {
+            "id": "off_fwr4dr",
+            "type": "type_yt1dds",
+            "active": true,
+            "values": {
+              "name": "Water Villa",
+              "base_rate": {
+                "currency": "USD",
+                "amount_minor": 145000
+              },
+              "max_adults": 2,
+              "min_nights": 4,
+              "villa_code": "water_villa",
+              "max_children": 1
+            }
+          },
+          {
+            "id": "off_xfjk1o",
+            "type": "type_yt1dds",
+            "active": true,
+            "values": {
+              "name": "Beach Villa",
+              "base_rate": {
+                "currency": "USD",
+                "amount_minor": 95000
+              },
+              "max_adults": 2,
+              "min_nights": 2,
+              "villa_code": "beach_villa",
+              "max_children": 2
+            }
+          },
+          {
+            "id": "off_trdlw9",
+            "type": "type_yt1dds",
+            "active": true,
+            "values": {
+              "name": "Pool Water Villa",
+              "base_rate": {
+                "currency": "USD",
+                "amount_minor": 185000
+              },
+              "max_adults": 3,
+              "min_nights": 3,
+              "villa_code": "pool_water_villa",
+              "max_children": 2
+            }
+          },
+          {
+            "id": "off_qehsvo",
+            "type": "type_bkhq4n",
+            "active": true,
+            "values": {
+              "name": "Breakfast",
+              "meal_code": "breakfast",
+              "adult_rate": {
+                "currency": "USD",
+                "amount_minor": 3500
+              },
+              "child_rate": {
+                "currency": "USD",
+                "amount_minor": 2000
+              }
+            }
+          },
+          {
+            "id": "off_l35k3v",
+            "type": "type_bkhq4n",
+            "active": true,
+            "values": {
+              "name": "Half Board",
+              "meal_code": "half_board",
+              "adult_rate": {
+                "currency": "USD",
+                "amount_minor": 9000
+              },
+              "child_rate": {
+                "currency": "USD",
+                "amount_minor": 4500
+              }
+            }
+          },
+          {
+            "id": "off_s3qpmu",
+            "type": "type_bkhq4n",
+            "active": true,
+            "values": {
+              "name": "Full Board",
+              "meal_code": "full_board",
+              "adult_rate": {
+                "currency": "USD",
+                "amount_minor": 14000
+              },
+              "child_rate": {
+                "currency": "USD",
+                "amount_minor": 7000
+              }
+            }
+          },
+          {
+            "id": "off_pc96m9",
+            "type": "type_igfrzu",
+            "active": true,
+            "values": {
+              "name": "Shared Seaplane Transfer",
+              "price": {
+                "currency": "USD",
+                "amount_minor": 35000
+              }
+            }
+          },
+          {
+            "id": "off_47ljdt",
+            "type": "type_lkxr4f",
+            "active": true,
+            "values": {
+              "name": "Guided House Reef Snorkeling",
+              "price": {
+                "currency": "USD",
+                "amount_minor": 12000
+              }
+            }
+          },
+          {
+            "id": "off_w9u7g9",
+            "type": "type_gyi0ly",
+            "active": true,
+            "values": {
+              "name": "Two-Tank Dive",
+              "price": {
+                "currency": "USD",
+                "amount_minor": 22000
+              }
+            }
+          },
+          {
+            "id": "off_59tvjc",
+            "type": "type_e1i3s7",
+            "active": true,
+            "values": {
+              "name": "Sunset Dhoni Cruise",
+              "price": {
+                "currency": "USD",
+                "amount_minor": 16000
+              }
+            }
+          },
+          {
+            "id": "off_lf9mxg",
+            "type": "type_rp1q8o",
+            "active": true,
+            "values": {
+              "name": "Island Spa Ritual",
+              "price": {
+                "currency": "USD",
+                "amount_minor": 18000
+              }
+            }
+          }
+        ],
+        "types": [
+          {
+            "key": "type_yt1dds",
+            "label": "Villas",
+            "fields": [
+              {
+                "key": "base_rate",
+                "type": "money",
+                "label": "Base rate",
+                "required": true
+              },
+              {
+                "key": "name",
+                "type": "text",
+                "label": "Name",
+                "required": true
+              },
+              {
+                "key": "villa_code",
+                "type": "text",
+                "label": "Villa code",
+                "required": true
+              },
+              {
+                "key": "max_adults",
+                "type": "number",
+                "label": "Max adults",
+                "required": true
+              },
+              {
+                "key": "max_children",
+                "type": "number",
+                "label": "Max children",
+                "required": true
+              },
+              {
+                "key": "min_nights",
+                "type": "number",
+                "label": "Min nights",
+                "required": true
+              }
+            ],
+            "list_columns": [
+              "name"
+            ],
+            "label_singular": "Item"
+          },
+          {
+            "key": "type_bkhq4n",
+            "label": "Meal Plans",
+            "fields": [
+              {
+                "key": "name",
+                "type": "text",
+                "label": "Name",
+                "required": true
+              },
+              {
+                "key": "meal_code",
+                "type": "text",
+                "label": "Meal code",
+                "required": true
+              },
+              {
+                "key": "adult_rate",
+                "type": "money",
+                "label": "Adult rate",
+                "required": true
+              },
+              {
+                "key": "child_rate",
+                "type": "money",
+                "label": "Child rate",
+                "required": true
+              }
+            ],
+            "list_columns": [
+              "name"
+            ],
+            "label_singular": "Item"
+          },
+          {
+            "key": "type_igfrzu",
+            "label": "Airport Transfer",
+            "fields": [
+              {
+                "key": "name",
+                "type": "text",
+                "label": "Name",
+                "required": true
+              },
+              {
+                "key": "price",
+                "type": "money",
+                "label": "Price",
+                "required": true
+              }
+            ],
+            "list_columns": [
+              "name"
+            ],
+            "label_singular": "Item"
+          },
+          {
+            "key": "type_lkxr4f",
+            "label": "Snorkeling",
+            "fields": [
+              {
+                "key": "name",
+                "type": "text",
+                "label": "Name",
+                "required": true
+              },
+              {
+                "key": "price",
+                "type": "money",
+                "label": "Price",
+                "required": true
+              }
+            ],
+            "list_columns": [
+              "name"
+            ],
+            "label_singular": "Item"
+          },
+          {
+            "key": "type_gyi0ly",
+            "label": "Diving",
+            "fields": [
+              {
+                "key": "name",
+                "type": "text",
+                "label": "Name",
+                "required": true
+              },
+              {
+                "key": "price",
+                "type": "money",
+                "label": "Price",
+                "required": true
+              }
+            ],
+            "list_columns": [
+              "name"
+            ],
+            "label_singular": "Item"
+          },
+          {
+            "key": "type_e1i3s7",
+            "label": "Sunset Cruise",
+            "fields": [
+              {
+                "key": "name",
+                "type": "text",
+                "label": "Name",
+                "required": true
+              },
+              {
+                "key": "price",
+                "type": "money",
+                "label": "Price",
+                "required": true
+              }
+            ],
+            "list_columns": [
+              "name"
+            ],
+            "label_singular": "Item"
+          },
+          {
+            "key": "type_rp1q8o",
+            "label": "Spa",
+            "fields": [
+              {
+                "key": "name",
+                "type": "text",
+                "label": "Name",
+                "required": true
+              },
+              {
+                "key": "price",
+                "type": "money",
+                "label": "Price",
+                "required": true
+              }
+            ],
+            "list_columns": [
+              "name"
+            ],
+            "label_singular": "Item"
+          }
+        ]
+      },
+      "quote_ttl": {
+        "seconds": 900
+      },
+      "created_at": "2026-08-25T13:44:45.075Z",
+      "updated_at": "2026-08-25T17:22:00.118Z",
+      "contract_id": "oc:aaliareef:main",
+      "merchant_id": "aaliareef",
+      "contract_hash": "sha256:4dbb956264c24ebe9ed191538b43c6a9f966005725c9211aabe97f957196773a",
+      "tax_treatment": {
+        "mode": "not_specified"
+      },
+      "schema_version": "opencommerce.contract/v0"
+    },
+    "created_at": "2026-08-25T13:44:45.075Z",
+    "updated_at": "2026-08-25T17:22:00.118Z"
+  },
+  "open_draft": {
+    "draft_id": "mld:2a1860fe-deeb-4878-abbb-4ecac57a5019",
+    "contract_id": "oc:aaliareef:main",
+    "base_version": 9,
+    "base_contract_hash": "sha256:4dbb956264c24ebe9ed191538b43c6a9f966005725c9211aabe97f957196773a",
+    "document": {
+      "rules": [
+        {
+          "id": "rule_9cgzyf",
+          "type": "require_offering",
+          "offering_type": "type_yt1dds"
+        },
+        {
+          "id": "rule_uxj49s",
+          "op": "eq",
+          "type": "filter_offerings",
+          "field": "villa_code",
+          "input": "villa",
+          "offering_type": "type_yt1dds"
+        },
+        {
+          "id": "rule_15f354",
+          "op": "gte",
+          "type": "filter_offerings",
+          "field": "max_adults",
+          "input": "adults",
+          "offering_type": "type_yt1dds"
+        },
+        {
+          "id": "rule_sw3q1y",
+          "op": "gte",
+          "type": "filter_offerings",
+          "field": "max_children",
+          "input": "children",
+          "offering_type": "type_yt1dds"
+        },
+        {
+          "id": "rule_5nl4o4",
+          "op": "lte",
+          "type": "filter_offerings",
+          "field": "min_nights",
+          "input": "nights",
+          "offering_type": "type_yt1dds"
+        },
+        {
+          "id": "rule_0a8ilx",
+          "type": "require_offering",
+          "offering_type": "type_bkhq4n"
+        },
+        {
+          "id": "rule_j41zg8",
+          "op": "eq",
+          "type": "filter_offerings",
+          "field": "meal_code",
+          "input": "meal_plan",
+          "offering_type": "type_bkhq4n"
+        },
+        {
+          "id": "rule_hncynj",
+          "type": "enable_when",
+          "input": "airport_transfer",
+          "offering_type": "type_igfrzu"
+        },
+        {
+          "id": "rule_kshfft",
+          "type": "enable_when",
+          "input": "snorkeling",
+          "offering_type": "type_lkxr4f"
+        },
+        {
+          "id": "rule_iskywf",
+          "type": "enable_when",
+          "input": "diving",
+          "offering_type": "type_gyi0ly"
+        },
+        {
+          "id": "rule_6cwi1h",
+          "type": "enable_when",
+          "input": "sunset_cruise",
+          "offering_type": "type_e1i3s7"
+        },
+        {
+          "id": "rule_vldvoz",
+          "type": "enable_when",
+          "input": "spa",
+          "offering_type": "type_rp1q8o"
+        }
+      ],
+      "inputs": [
+        {
+          "key": "nights",
+          "max": 14,
+          "min": 1,
+          "type": "integer",
+          "label": "Nights",
+          "prompt": "How many nights would you like to stay?",
+          "required": true
+        },
+        {
+          "key": "adults",
+          "max": 3,
+          "min": 1,
+          "type": "integer",
+          "label": "Adults",
+          "prompt": "How many adults are travelling?",
+          "required": true
+        },
+        {
+          "key": "children",
+          "max": 2,
+          "min": 0,
+          "type": "integer",
+          "label": "Children",
+          "prompt": "How many children are travelling?",
+          "required": true
+        },
+        {
+          "key": "villa",
+          "type": "select",
+          "label": "Villa",
+          "prompt": "Which villa would you like â€” Beach Villa, Water Villa or Pool Water Villa?",
+          "options": [
+            "beach_villa",
+            "water_villa",
+            "pool_water_villa"
+          ],
+          "required": true
+        },
+        {
+          "key": "meal_plan",
+          "type": "select",
+          "label": "Meal plan",
+          "prompt": "Which meal plan would you like â€” Breakfast, Half Board or Full Board?",
+          "options": [
+            "breakfast",
+            "half_board",
+            "full_board"
+          ],
+          "required": true
+        },
+        {
+          "key": "airport_transfer",
+          "type": "boolean",
+          "label": "Airport transfer",
+          "prompt": "Would you like the seaplane transfer?",
+          "required": false
+        },
+        {
+          "key": "snorkeling",
+          "type": "boolean",
+          "label": "Snorkeling",
+          "prompt": "Would you like to add guided snorkeling?",
+          "required": false
+        },
+        {
+          "key": "diving",
+          "type": "boolean",
+          "label": "Diving",
+          "prompt": "Would you like to add a dive?",
+          "required": false
+        },
+        {
+          "key": "sunset_cruise",
+          "type": "boolean",
+          "label": "Sunset cruise",
+          "prompt": "Would you like to add a sunset cruise?",
+          "required": false
+        },
+        {
+          "key": "spa",
+          "type": "boolean",
+          "label": "Spa",
+          "prompt": "Would you like to add a spa treatment?",
+          "required": false
+        }
+      ],
+      "pricing": [
+        {
+          "id": "price_iueo44",
+          "selection": "sole_match",
+          "unit_note": "/ night",
+          "base_field": "base_rate",
+          "offering_type": "type_yt1dds",
+          "quantity_inputs": [
+            "nights"
+          ]
+        },
+        {
+          "id": "price_gehq8n",
+          "unit_note": "/ adult / night",
+          "base_field": "adult_rate",
+          "offering_type": "type_bkhq4n",
+          "quantity_inputs": [
+            "adults",
+            "nights"
+          ]
+        },
+        {
+          "id": "price_12pcu0",
+          "unit_note": "/ child / night",
+          "base_field": "child_rate",
+          "offering_type": "type_bkhq4n",
+          "quantity_inputs": [
+            "children",
+            "nights"
+          ]
+        },
+        {
+          "id": "price_neoudh",
+          "base_field": "price",
+          "offering_type": "type_igfrzu"
+        },
+        {
+          "id": "price_sz3o8j",
+          "base_field": "price",
+          "offering_type": "type_lkxr4f",
+          "quantity_inputs": [
+            "adults"
+          ]
+        },
+        {
+          "id": "price_tmnpl6",
+          "base_field": "price",
+          "offering_type": "type_gyi0ly",
+          "quantity_inputs": [
+            "adults"
+          ]
+        },
+        {
+          "id": "price_mq17tz",
+          "base_field": "price",
+          "offering_type": "type_e1i3s7",
+          "quantity_inputs": [
+            "adults"
+          ]
+        },
+        {
+          "id": "price_g1qyzv",
+          "base_field": "price",
+          "offering_type": "type_rp1q8o",
+          "quantity_inputs": [
+            "adults"
+          ]
+        }
+      ],
+      "currency": "USD",
+      "metadata": {
+        "audit_probe": "deployment-readiness-audit-2026-08-25"
+      },
+      "policies": [],
+      "offerings": {
+        "items": [
+          {
+            "id": "off_fwr4dr",
+            "type": "type_yt1dds",
+            "active": true,
+            "values": {
+              "name": "Water Villa",
+              "base_rate": "1450.00",
+              "max_adults": 2,
+              "min_nights": 4,
+              "villa_code": "water_villa",
+              "max_children": 1
+            }
+          },
+          {
+            "id": "off_xfjk1o",
+            "type": "type_yt1dds",
+            "active": true,
+            "values": {
+              "name": "Beach Villa",
+              "base_rate": "950.00",
+              "max_adults": 2,
+              "min_nights": 2,
+              "villa_code": "beach_villa",
+              "max_children": 2
+            }
+          },
+          {
+            "id": "off_trdlw9",
+            "type": "type_yt1dds",
+            "active": true,
+            "values": {
+              "name": "Pool Water Villa",
+              "base_rate": "1850.00",
+              "max_adults": 3,
+              "min_nights": 3,
+              "villa_code": "pool_water_villa",
+              "max_children": 2
+            }
+          },
+          {
+            "id": "off_qehsvo",
+            "type": "type_bkhq4n",
+            "active": true,
+            "values": {
+              "name": "Breakfast",
+              "meal_code": "breakfast",
+              "adult_rate": "35.00",
+              "child_rate": "20.00"
+            }
+          },
+          {
+            "id": "off_l35k3v",
+            "type": "type_bkhq4n",
+            "active": true,
+            "values": {
+              "name": "Half Board",
+              "meal_code": "half_board",
+              "adult_rate": "90.00",
+              "child_rate": "45.00"
+            }
+          },
+          {
+            "id": "off_s3qpmu",
+            "type": "type_bkhq4n",
+            "active": true,
+            "values": {
+              "name": "Full Board",
+              "meal_code": "full_board",
+              "adult_rate": "140.00",
+              "child_rate": "70.00"
+            }
+          },
+          {
+            "id": "off_pc96m9",
+            "type": "type_igfrzu",
+            "active": true,
+            "values": {
+              "name": "Shared Seaplane Transfer",
+              "price": "350.00"
+            }
+          },
+          {
+            "id": "off_47ljdt",
+            "type": "type_lkxr4f",
+            "active": true,
+            "values": {
+              "name": "Guided House Reef Snorkeling",
+              "price": "120.00"
+            }
+          },
+          {
+            "id": "off_w9u7g9",
+            "type": "type_gyi0ly",
+            "active": true,
+            "values": {
+              "name": "Two-Tank Dive",
+              "price": "220.00"
+            }
+          },
+          {
+            "id": "off_59tvjc",
+            "type": "type_e1i3s7",
+            "active": true,
+            "values": {
+              "name": "Sunset Dhoni Cruise",
+              "price": "160.00"
+            }
+          },
+          {
+            "id": "off_lf9mxg",
+            "type": "type_rp1q8o",
+            "active": true,
+            "values": {
+              "name": "Island Spa Ritual",
+              "price": "180.00"
+            }
+          }
+        ],
+        "types": [
+          {
+            "key": "type_yt1dds",
+            "label": "Villas",
+            "fields": [
+              {
+                "key": "base_rate",
+                "type": "money",
+                "label": "Base rate",
+                "required": true
+              },
+              {
+                "key": "name",
+                "type": "text",
+                "label": "Name",
+                "required": true
+              },
+              {
+                "key": "villa_code",
+                "type": "text",
+                "label": "Villa code",
+                "required": true
+              },
+              {
+                "key": "max_adults",
+                "type": "number",
+                "label": "Max adults",
+                "required": true
+              },
+              {
+                "key": "max_children",
+                "type": "number",
+                "label": "Max children",
+                "required": true
+              },
+              {
+                "key": "min_nights",
+                "type": "number",
+                "label": "Min nights",
+                "required": true
+              }
+            ],
+            "list_columns": [
+              "name"
+            ],
+            "label_singular": "Item"
+          },
+          {
+            "key": "type_bkhq4n",
+            "label": "Meal Plans",
+            "fields": [
+              {
+                "key": "name",
+                "type": "text",
+                "label": "Name",
+                "required": true
+              },
+              {
+                "key": "meal_code",
+                "type": "text",
+                "label": "Meal code",
+                "required": true
+              },
+              {
+                "key": "adult_rate",
+                "type": "money",
+                "label": "Adult rate",
+                "required": true
+              },
+              {
+                "key": "child_rate",
+                "type": "money",
+                "label": "Child rate",
+                "required": true
+              }
+            ],
+            "list_columns": [
+              "name"
+            ],
+            "label_singular": "Item"
+          },
+          {
+            "key": "type_igfrzu",
+            "label": "Airport Transfer",
+            "fields": [
+              {
+                "key": "name",
+                "type": "text",
+                "label": "Name",
+                "required": true
+              },
+              {
+                "key": "price",
+                "type": "money",
+                "label": "Price",
+                "required": true
+              }
+            ],
+            "list_columns": [
+              "name"
+            ],
+            "label_singular": "Item"
+          },
+          {
+            "key": "type_lkxr4f",
+            "label": "Snorkeling",
+            "fields": [
+              {
+                "key": "name",
+                "type": "text",
+                "label": "Name",
+                "required": true
+              },
+              {
+                "key": "price",
+                "type": "money",
+                "label": "Price",
+                "required": true
+              }
+            ],
+            "list_columns": [
+              "name"
+            ],
+            "label_singular": "Item"
+          },
+          {
+            "key": "type_gyi0ly",
+            "label": "Diving",
+            "fields": [
+              {
+                "key": "name",
+                "type": "text",
+                "label": "Name",
+                "required": true
+              },
+              {
+                "key": "price",
+                "type": "money",
+                "label": "Price",
+                "required": true
+              }
+            ],
+            "list_columns": [
+              "name"
+            ],
+            "label_singular": "Item"
+          },
+          {
+            "key": "type_e1i3s7",
+            "label": "Sunset Cruise",
+            "fields": [
+              {
+                "key": "name",
+                "type": "text",
+                "label": "Name",
+                "required": true
+              },
+              {
+                "key": "price",
+                "type": "money",
+                "label": "Price",
+                "required": true
+              }
+            ],
+            "list_columns": [
+              "name"
+            ],
+            "label_singular": "Item"
+          },
+          {
+            "key": "type_rp1q8o",
+            "label": "Spa",
+            "fields": [
+              {
+                "key": "name",
+                "type": "text",
+                "label": "Name",
+                "required": true
+              },
+              {
+                "key": "price",
+                "type": "money",
+                "label": "Price",
+                "required": true
+              }
+            ],
+            "list_columns": [
+              "name"
+            ],
+            "label_singular": "Item"
+          }
+        ]
+      },
+      "contract_id": "oc:aaliareef:main",
+      "tax_treatment": {
+        "mode": "not_specified"
+      }
+    },
+    "revision": 1
+  },
+  "assets": [
+    {
+      "asset_id": "sha256:ee180bd236d56eaecfbd87f268d1ad59a574c07334a56e00ea1cdc9fea85e922",
+      "mime": "image/png",
+      "byte_length": 2410189,
+      "file": "assets/ee180bd236d56eaecfbd87f268d1ad59a574c07334a56e00ea1cdc9fea85e922.png"
+    },
+    {
+      "asset_id": "sha256:b7de06879cf6ba1307f2fa33310b8f324e913c1a563f84726dfc464cb291e995",
+      "mime": "image/png",
+      "byte_length": 2587631,
+      "file": "assets/b7de06879cf6ba1307f2fa33310b8f324e913c1a563f84726dfc464cb291e995.png"
+    },
+    {
+      "asset_id": "sha256:72318d6c80a0055a71fb9ba2780d8a1d569dc92d6aa8b4e8e38485dea128800a",
+      "mime": "image/png",
+      "byte_length": 2852925,
+      "file": "assets/72318d6c80a0055a71fb9ba2780d8a1d569dc92d6aa8b4e8e38485dea128800a.png"
+    },
+    {
+      "asset_id": "sha256:7068a633d921aacb13604acb03be9d5487314fda2a177247de2e9c5f70b82e5b",
+      "mime": "image/png",
+      "byte_length": 810054,
+      "file": "assets/7068a633d921aacb13604acb03be9d5487314fda2a177247de2e9c5f70b82e5b.png"
+    },
+    {
+      "asset_id": "sha256:1d5dab821d25fc841c17c09dbc88f2f17d7cc4cfedaf9565eb2c6e6c1e9ceb1e",
+      "mime": "image/png",
+      "byte_length": 2520319,
+      "file": "assets/1d5dab821d25fc841c17c09dbc88f2f17d7cc4cfedaf9565eb2c6e6c1e9ceb1e.png"
+    }
+  ]
+}

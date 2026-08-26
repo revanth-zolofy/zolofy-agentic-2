@@ -1,13 +1,17 @@
 import type { Metadata } from 'next';
 import { zolofyFontVars } from './_lib/fonts';
 
+/**
+ * Wraps the OpenCommerce runtime explainer and the frozen legacy draft
+ * preview. Merchant onboarding moved to /create and the Merchant Lab to
+ * /app/[merchantSlug], so this no longer describes an operator surface —
+ * per-page metadata carries the specifics.
+ */
 export const metadata: Metadata = {
-  title: 'Zolofy — turn buyer intent into merchant-authorized offers',
+  title: 'OpenCommerce — Zolofy',
   description:
-    'Your business quotes instead of listing a price. Zolofy connects AI agents to your real rules: import your pricing, review the facts, and let every request resolve to an exact, merchant-authorized offer.',
-  alternates: {
-    canonical: 'https://zolofy.co/opencommerce',
-  },
+    'The runtime under Zolofy: Merchant Commerce Contract, Commerce Session, deterministic '
+    + 'resolution, merchant approval, buyer authorization, signed mandates and the Commerce Trace.',
 };
 
 export default function OpenCommerceLayout({ children }: { children: React.ReactNode }) {

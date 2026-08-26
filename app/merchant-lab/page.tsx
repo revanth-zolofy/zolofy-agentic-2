@@ -199,19 +199,27 @@ function RemoveButton({ onClick }: { onClick: () => void }) {
 
 export default function MerchantLab() {
   const products = useQuery(api.merchantProducts.getAll) as Product[] | undefined;
-  const createProduct = useMutation(api.merchantProducts.create);
-  const updateProduct = useMutation(api.merchantProducts.update);
-  const deleteProduct = useMutation(api.merchantProducts.remove);
+  /* ── READ-ONLY ───────────────────────────────────────────────────────
+   *
+   * This frozen legacy surface no longer holds a write path. The catalog
+   * mutations it used to call now require a server-only administrator key
+   * (convex/_trustedServer.ts), which a browser cannot hold and must not
+   * be given -- a `NEXT_PUBLIC_` secret is not a secret.
+   *
+   * The password box that used to guard this page compared against
+   * `NEXT_PUBLIC_ADMIN_PASSWORD` in the browser, so the value shipped in
+   * the bundle; it also stored `zolofy_admin=true` in localStorage, which
+   * any visitor could set themselves. It protected nothing and it is
+   * gone. Merchant authoring lives at /app/[merchantSlug], on Core. */
+  const refuseWrite = (_payload?: unknown): never => {
+    throw new Error(
+      'The legacy catalog editor is read-only. Authoring moved to Merchant Lab at /app/[merchantSlug].',
+    );
+  };
+  const createProduct = refuseWrite;
+  const updateProduct = refuseWrite;
+  const deleteProduct = refuseWrite;
 
-  /* ── auth gate ── */
-  // null = not yet checked (waiting for client mount), false = not authed, true = authed
-  const [authed, setAuthed] = useState<boolean | null>(null);
-  const [pwInput, setPwInput] = useState('');
-  const [pwError, setPwError] = useState(false);
-
-  useEffect(() => {
-    setAuthed(localStorage.getItem('zolofy_admin') === 'true');
-  }, []);
 
   const [editingId, setEditingId] = useState<Id<'merchantProducts'> | null>(null);
   const formTopRef = useRef<HTMLDivElement>(null);
@@ -345,17 +353,6 @@ export default function MerchantLab() {
     setSuccess(false);
   }
 
-  /* ── password gate ── */
-  function handlePwSubmit(e: FormEvent) {
-    e.preventDefault();
-    if (pwInput === process.env.NEXT_PUBLIC_ADMIN_PASSWORD) {
-      localStorage.setItem('zolofy_admin', 'true');
-      setAuthed(true);
-    } else {
-      setPwError(true);
-      setPwInput('');
-    }
-  }
 
   /* ── delete ── */
   async function handleDelete(product: Product) {
@@ -451,98 +448,6 @@ export default function MerchantLab() {
       setSubmitting(false);
     }
   }
-
-  /* ── render gate if not authenticated ── */
-  if (authed === null) return null; // waiting for localStorage (avoids SSR flash)
-
-  if (!authed) return (
-    <div
-      style={{
-        minHeight: '100vh',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: COLORS.bg,
-        padding: '0 20px',
-      }}
-    >
-      <div
-        style={{
-          width: '100%',
-          maxWidth: 360,
-          background: COLORS.card,
-          borderRadius: 20,
-          padding: '36px 32px',
-          boxShadow: '0 4px 32px rgba(0,0,0,0.08)',
-        }}
-      >
-        {/* Wordmark */}
-        <div style={{ marginBottom: 28, textAlign: 'center' }}>
-          <div style={{ fontSize: '20px', fontWeight: 600, color: COLORS.accent, letterSpacing: '-0.01em' }}>
-            Zolofy
-          </div>
-          <div
-            style={{
-              fontSize: '13px',
-              marginTop: 3,
-              fontWeight: 500,
-              background: WORDMARK_GRADIENT,
-              WebkitBackgroundClip: 'text',
-              WebkitTextFillColor: 'transparent',
-              backgroundClip: 'text',
-              color: 'transparent',
-              display: 'inline-block',
-            }}
-          >
-            Merchant Lab
-          </div>
-        </div>
-
-        <p style={{ margin: '0 0 20px', fontSize: '14px', color: COLORS.secondary, textAlign: 'center', lineHeight: 1.5 }}>
-          Enter the admin password to manage your catalog.
-        </p>
-
-        <form onSubmit={handlePwSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <input
-            type="password"
-            value={pwInput}
-            onChange={(e) => { setPwInput(e.target.value); setPwError(false); }}
-            placeholder="Password"
-            autoFocus
-            style={{
-              ...fieldStyle,
-              boxShadow: pwError ? `0 0 0 2px ${COLORS.error}` : 'none',
-            }}
-          />
-          {pwError && (
-            <div style={{ fontSize: '13px', color: COLORS.error, paddingLeft: 2 }}>
-              Incorrect password — try again.
-            </div>
-          )}
-          <button
-            type="submit"
-            disabled={!pwInput.trim()}
-            style={{
-              marginTop: 4,
-              height: 48,
-              fontSize: '15px',
-              fontWeight: 600,
-              borderRadius: 12,
-              background: pwInput.trim() ? COLORS.accent : COLORS.separator,
-              color: pwInput.trim() ? '#FFFFFF' : COLORS.secondary,
-              border: 'none',
-              cursor: pwInput.trim() ? 'pointer' : 'default',
-              letterSpacing: '-0.01em',
-              transition: 'background 150ms ease-out, color 150ms ease-out',
-            }}
-          >
-            Enter
-          </button>
-        </form>
-      </div>
-    </div>
-  );
 
   return (
     <div className="min-h-screen flex flex-col" style={{ background: COLORS.bg }}>

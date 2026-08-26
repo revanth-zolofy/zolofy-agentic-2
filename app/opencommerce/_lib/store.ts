@@ -85,6 +85,26 @@ export function loadPublished(slug: string): CommerceContract | null {
   return read<CommerceContract>(publishedKey(slug));
 }
 
+/**
+ * Forget this browser's legacy local contracts for a merchant.
+ *
+ * The canonical workspace is server-backed, so a leftover local draft is
+ * at best a stale copy and at worst a confusing second source of truth.
+ * This is the explicit "Discard" the Merchant Lab offers once the merchant
+ * has decided they do not want to import it; nothing removes local state
+ * on the merchant's behalf.
+ */
+export function discardLocal(slug: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(draftKey(slug));
+    window.localStorage.removeItem(publishedKey(slug));
+    write(INDEX_KEY, listMerchants().filter((m) => m.slug !== slug));
+  } catch {
+    /* storage unavailable — nothing to discard */
+  }
+}
+
 /** Publish = copy the current draft to the published channel. */
 export function publish(slug: string): CommerceContract | null {
   const draft = loadDraft(slug);

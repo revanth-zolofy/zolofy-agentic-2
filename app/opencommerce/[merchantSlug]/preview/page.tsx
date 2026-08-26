@@ -28,7 +28,7 @@ export default function DraftPreviewPage({
     <main className="min-h-screen bg-[#FAFAFA] text-zinc-950 antialiased">
       <nav className="sticky top-0 z-40 border-b border-zinc-200 bg-[#FAFAFA]/90 backdrop-blur">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-5" style={{ height: 52 }}>
-          <Link href={`/opencommerce/${merchantSlug}`} className="text-[13.5px] font-semibold tracking-[-0.01em]">
+          <Link href={`/app/${merchantSlug}`} className="text-[13.5px] font-semibold tracking-[-0.01em]">
             ← Workspace <span className="text-zinc-500">/ {merchantSlug}</span>
           </Link>
           <span className="font-mono text-[11.5px] text-zinc-400">draft preview</span>
@@ -49,7 +49,7 @@ export default function DraftPreviewPage({
             <p className="font-mono text-[12px] text-zinc-400">no draft contract</p>
             <p className="mt-2 text-[13px] text-zinc-500">
               No merchant “{merchantSlug}” exists in this browser.{' '}
-              <Link href="/opencommerce#merchants" className="font-medium text-zinc-950 underline decoration-zinc-300 underline-offset-2">
+              <Link href="/create" className="font-medium text-zinc-950 underline decoration-zinc-300 underline-offset-2">
                 Create it through onboarding.
               </Link>
             </p>

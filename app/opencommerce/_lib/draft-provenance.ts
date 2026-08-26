@@ -1,0 +1,245 @@
+/* ------------------------------------------------------------------ */
+/*  Authoring provenance: who vouches for an imported value, and what   */
+/*  still needs a person to look at it.                                 */
+/*                                                                     */
+/*  This is workflow metadata for the Merchant Lab, NOT contract        */
+/*  content. It lives on the authoring document, it is what the         */
+/*  publish gate consults, and it stops there: the compiler never       */
+/*  reads it, so CommerceContractV0 is unchanged and the runtime is     */
+/*  unaffected. That separation is the point — a merchant confirming a  */
+/*  price changes who stands behind it, not the commerce it describes.  */
+/*                                                                     */
+/*  The rule the whole file rests on:                                   */
+/*                                                                     */
+/*    no provenance entry  =  the merchant authored this value          */
+/*                         =  merchant authority, by definition        */
+/*                                                                     */
+/*  so importers must write an entry for everything they propose, and   */
+/*  nothing else ever needs to write one.                               */
+/* ------------------------------------------------------------------ */
+
+import type { FieldType } from '../../../packages/opencommerce-core/src/index';
+import type { DraftValueProvenance, MerchantLabDraftDocument } from './draft-schema';
+import { fieldRequiresReview } from './types';
+
+/** RFC 6901 token escaping, matching Core's own pointer construction. */
+function escapeToken(token: string): string {
+  return token.replace(/~/g, '~0').replace(/\//g, '~1');
+}
+
+/**
+ * The identity of one authored value.
+ *
+ * Keyed by offering item ID — deliberately not by array index, the way
+ * Core's compiled trust paths are. The merchant reorders, inserts and
+ * deletes items while editing; an index-keyed entry would silently start
+ * describing a different value's price after any of those. An ID follows
+ * the value it belongs to.
+ */
+export function offeringValuePointer(itemId: string, fieldKey: string): string {
+  return `/offerings/items/${escapeToken(itemId)}/values/${escapeToken(fieldKey)}`;
+}
+
+export function provenanceAt(
+  document: MerchantLabDraftDocument,
+  pointer: string,
+): DraftValueProvenance | undefined {
+  return document.provenance?.[pointer];
+}
+
+/**
+ * Whether an imported value at this field must be confirmed before the
+ * contract can publish.
+ *
+ * Reuses `fieldRequiresReview`, which is already this repo's definition of
+ * "commercially sensitive when imported" (money, plus rate/fee/capacity/
+ * availability-shaped keys) and is the same rule the legacy import review
+ * used. Non-commercial imported values — a room's description, say — still
+ * carry provenance and are still labelled as imported; they simply do not
+ * hold up a publication.
+ */
+export function requiresMerchantConfirmation(fieldKey: string, fieldType: FieldType): boolean {
+  return fieldRequiresReview(fieldKey, fieldType);
+}
+
+export type UnconfirmedValue = {
+  readonly pointer: string;
+  readonly itemId: string;
+  readonly fieldKey: string;
+  readonly fieldLabel: string;
+  readonly typeLabel: string;
+};
+
+/**
+ * Every commercially authoritative value that an importer proposed and no
+ * merchant has stood behind yet. Empty means the draft may publish.
+ */
+export function unconfirmedCommercialValues(
+  document: MerchantLabDraftDocument,
+): readonly UnconfirmedValue[] {
+  if (document.provenance === undefined) return [];
+  const fieldsByType = new Map(document.offerings.types.map((type) => [type.key, type]));
+  const unconfirmed: UnconfirmedValue[] = [];
+
+  for (const item of document.offerings.items) {
+    const type = fieldsByType.get(item.type);
+    if (type === undefined) continue; // a dangling item cannot compile anyway
+    for (const field of type.fields) {
+      const pointer = offeringValuePointer(item.id, field.key);
+      const provenance = document.provenance[pointer];
+      if (provenance === undefined || provenance.status !== 'extracted') continue;
+      if (!requiresMerchantConfirmation(field.key, field.type)) continue;
+      unconfirmed.push({
+        pointer,
+        itemId: item.id,
+        fieldKey: field.key,
+        fieldLabel: field.label,
+        typeLabel: type.label_singular,
+      });
+    }
+  }
+  return unconfirmed;
+}
+
+/** Every imported value still marked `extracted`, commercial or not. */
+export function countUnreviewedImports(document: MerchantLabDraftDocument): number {
+  if (document.provenance === undefined) return 0;
+  return Object.values(document.provenance).filter((entry) => entry.status === 'extracted').length;
+}
+
+/* ── the imported commerce structure ─────────────────────────────────── */
+
+/** True when this draft's structure was generated by an import. False for
+ *  a manually authored draft, which never needs import review. */
+export function hasImportedStructure(document: MerchantLabDraftDocument): boolean {
+  return document.imported_structure !== undefined;
+}
+
+/**
+ * True when this draft actually went through the import review workflow —
+ * i.e. it carries review metadata of either kind.
+ *
+ * Deliberately NOT the same question as "did this commerce originate from
+ * a website". A draft bootstrapped from an already-published contract
+ * inherits `legacy_source: website_import` in its metadata, but carries no
+ * review metadata: its values were authorized when that contract was
+ * published, not in this draft. Claiming otherwise would credit the
+ * merchant with a review they never performed here.
+ */
+export function carriesImportReview(document: MerchantLabDraftDocument): boolean {
+  return hasImportedStructure(document)
+    || Object.keys(document.provenance ?? {}).length > 0;
+}
+
+/** True when an imported structure is still waiting on the merchant. */
+export function structureReviewRequired(document: MerchantLabDraftDocument): boolean {
+  return document.imported_structure?.status === 'extracted';
+}
+
+/** What the structure assertion actually covers, for the merchant to see
+ *  before making it. Counted from the draft, never hardcoded. */
+export type ImportedStructureSummary = {
+  readonly variables: number;
+  readonly pricingRules: number;
+  readonly rules: number;
+  readonly policies: number;
+  readonly currency: string;
+};
+
+export function summarizeImportedStructure(
+  document: MerchantLabDraftDocument,
+): ImportedStructureSummary {
+  return {
+    variables: document.inputs.length,
+    pricingRules: document.pricing.length,
+    rules: document.rules.length,
+    policies: document.policies.length,
+    currency: document.currency,
+  };
+}
+
+/**
+ * Record that the merchant has read the generated commerce structure.
+ *
+ * Deliberately an explicit action only — unlike a field value, editing one
+ * pricing rule is not evidence that the merchant reviewed the other rules,
+ * the variables, or the currency. This is the same assertion the legacy
+ * import path required before publication, kept rather than dropped.
+ */
+export function reviewImportedStructure(
+  document: MerchantLabDraftDocument,
+  reviewedAt: string,
+): MerchantLabDraftDocument {
+  const existing = document.imported_structure;
+  if (existing === undefined || existing.status === 'merchant_confirmed') return document;
+  return {
+    ...document,
+    imported_structure: { ...existing, status: 'merchant_confirmed', reviewed_at: reviewedAt },
+  };
+}
+
+/* ── the combined publication readiness ──────────────────────────────── */
+
+export type PublicationReadiness = {
+  readonly ready: boolean;
+  readonly unconfirmedValues: readonly UnconfirmedValue[];
+  readonly structureReviewRequired: boolean;
+};
+
+/**
+ * The single answer to "may this draft publish?", used by BOTH the server
+ * gate and the editor so the two cannot disagree about what is blocking.
+ */
+export function publicationReadiness(
+  document: MerchantLabDraftDocument,
+): PublicationReadiness {
+  const unconfirmedValues = unconfirmedCommercialValues(document);
+  const structureBlocked = structureReviewRequired(document);
+  return {
+    ready: unconfirmedValues.length === 0 && !structureBlocked,
+    unconfirmedValues,
+    structureReviewRequired: structureBlocked,
+  };
+}
+
+/**
+ * Record that the merchant stands behind one imported value.
+ *
+ * A no-op for a value that was never imported, so callers may route every
+ * edit through it without checking first — which is exactly how "editing
+ * an imported value counts as confirming it" is implemented.
+ */
+export function confirmValue(
+  document: MerchantLabDraftDocument,
+  pointer: string,
+): MerchantLabDraftDocument {
+  const existing = document.provenance?.[pointer];
+  if (existing === undefined || existing.status === 'merchant_confirmed') return document;
+  return {
+    ...document,
+    provenance: {
+      ...document.provenance,
+      [pointer]: { ...existing, status: 'merchant_confirmed' },
+    },
+  };
+}
+
+/**
+ * Confirm every still-extracted imported value at once.
+ *
+ * Offered as an explicit bulk action for a merchant who has read the
+ * import through — it is the same assertion as confirming each value, made
+ * once. It is never invoked automatically.
+ */
+export function confirmAllImportedValues(
+  document: MerchantLabDraftDocument,
+): MerchantLabDraftDocument {
+  if (document.provenance === undefined) return document;
+  const provenance: Record<string, DraftValueProvenance> = {};
+  for (const [pointer, entry] of Object.entries(document.provenance)) {
+    provenance[pointer] = entry.status === 'extracted'
+      ? { ...entry, status: 'merchant_confirmed' }
+      : entry;
+  }
+  return { ...document, provenance };
+}

@@ -9,11 +9,15 @@ JSON-RPC directly with `fetch`.
 
 ## Endpoint
 
-- Base URL (production): `https://zolofy.co`
-- MCP endpoint: `POST https://zolofy.co/api/mcp`
-- Discovery: `GET https://zolofy.co/api/mcp/tools`
-- UCP profile: `GET https://zolofy.co/.well-known/ucp`
-- JWKS: `GET https://zolofy.co/.well-known/ucp-keys`
+> **Use `www.zolofy.co`.** The apex `zolofy.co` answers `307 Temporary Redirect`, and
+> many MCP clients do not follow a redirect on `POST` — a client pointed at the apex
+> will appear to hang or fail to initialize.
+
+- Base URL (production): `https://www.zolofy.co`
+- MCP endpoint: `POST https://www.zolofy.co/api/mcp`
+- Discovery: `GET https://www.zolofy.co/api/mcp/tools`
+- UCP profile: `GET https://www.zolofy.co/.well-known/ucp`
+- JWKS: `GET https://www.zolofy.co/.well-known/ucp-keys`
 
 All requests are JSON. CORS is enabled for `*`.
 

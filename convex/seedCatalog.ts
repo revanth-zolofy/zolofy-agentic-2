@@ -1,8 +1,13 @@
 import { mutation } from './_generated/server';
+import { v } from 'convex/values';
+import { assertTrustedServer } from './_trustedServer';
 
+/* Seeding WRITES the authoritative catalog, so it is an administrator
+ * operation like any other write here -- not a convenience endpoint. */
 export const seedInitialCatalog = mutation({
-  args: {},
-  handler: async (ctx) => {
+  args: { adminKey: v.string() },
+  handler: async (ctx, args) => {
+    assertTrustedServer(args.adminKey);
     const existing = await ctx.db.query('merchantProducts').first();
     if (existing) return { seeded: false, reason: 'catalog already has products' };
 
@@ -108,8 +113,9 @@ export const seedInitialCatalog = mutation({
 // Seeds the three products GuestOps needs for the live demo (AC repair,
 // car rental, cleaning). Idempotent — checks for demo_enabled marker first.
 export const seedDemoProducts = mutation({
-  args: {},
-  handler: async (ctx) => {
+  args: { adminKey: v.string() },
+  handler: async (ctx, args) => {
+    assertTrustedServer(args.adminKey);
     const existing = await ctx.db
       .query('merchantProducts')
       .filter((q) => q.eq(q.field('demo_enabled'), true))

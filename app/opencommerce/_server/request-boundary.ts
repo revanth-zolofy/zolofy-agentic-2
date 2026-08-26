@@ -1,5 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 
+import { ContractValidationError } from '../../../packages/opencommerce-core/src/index';
 import { requiredServerEnvironment } from './database';
 import { isAuthorizationGrant } from './session-authorization';
 import { assertOperationKey } from './unit-of-work';
@@ -195,6 +196,36 @@ export function coreErrorResponse(error: unknown): Response {
   if (error instanceof CoreHttpError) {
     return Response.json({ error: { code: error.code, message: error.message, details: error.details } }, { status: error.status });
   }
+
+  /* A contract that does not validate is a CALLER-CORRECTABLE fault, not a
+   * server fault.
+   *
+   * `ContractValidationError` is the one error class crossing this boundary
+   * that carries its detail in `issues` and deliberately has no `code`
+   * property -- Core's validation taxonomy is per-issue, not per-error. The
+   * generic path below reads `error.code`, finds nothing, and therefore
+   * reported every invalid draft as `OPENCOMMERCE_SERVER_ERROR` / 500
+   * "OpenCommerce persistence operation failed closed". That message named
+   * the wrong subsystem: persistence had already succeeded, and what failed
+   * was compilation of the draft that was read back.
+   *
+   * This still fails closed -- the request is refused and nothing is
+   * written, exactly as before. It only stops lying about why, and hands
+   * back the issue list the merchant needs in order to fix their own
+   * draft. */
+  if (error instanceof ContractValidationError) {
+    return Response.json(
+      {
+        error: {
+          code: 'CONTRACT_INVALID',
+          message: error.message,
+          details: { issues: error.issues },
+        },
+      },
+      { status: 422 },
+    );
+  }
+
   const candidate = error as { code?: unknown; message?: unknown; details?: unknown };
   const code = typeof candidate?.code === 'string' ? candidate.code : 'OPENCOMMERCE_SERVER_ERROR';
   const status = statusForCode(code);

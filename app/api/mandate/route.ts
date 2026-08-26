@@ -151,23 +151,14 @@ export async function POST(request: NextRequest) {
             { status: 400 }
           );
         }
-        const constants = (product.constants ?? {}) as Record<string, number>;
-        const scope: Record<string, number> = {
-          ...constants,
-          ...item.variables,
-          baseRate: product.baseRate,
-        };
-        const price = evaluateFormula(product.formula, scope);
-        const amountMinor = Math.round(price * 100);
-
-        await client.mutation(api.ucp.createEphemeralSku, {
+        /* Convex derives and persists the price; this route no longer
+         * chooses the number it stores. */
+        const resolved = await client.action(api.ucp.createResolvedEphemeralSku, {
           productId: item.productId as Id<'merchantProducts'>,
           variables: item.variables,
-          price,
-          status: 'active',
-          createdAt: now,
-          expiresAt,
         });
+        const price = resolved.price;
+        const amountMinor = Math.round(price * 100);
 
         lineItems.push({
           name: product.productName,
@@ -286,22 +277,13 @@ export async function POST(request: NextRequest) {
       ...variables,
       baseRate: product.baseRate,
     };
-    const price = evaluateFormula(product.formula, scope);
-
-    const now = Date.now();
-    const ttlSeconds = 900;
-    const expiresAt = now + ttlSeconds * 1000;
-    const issuedAtSec = Math.floor(now / 1000);
-    const expiresAtSec = Math.floor(expiresAt / 1000);
-
-    const skuId = await client.mutation(api.ucp.createEphemeralSku, {
+    const resolved = await client.action(api.ucp.createResolvedEphemeralSku, {
       productId: productId as Id<'merchantProducts'>,
       variables,
-      price,
-      status: 'active',
-      createdAt: now,
-      expiresAt,
     });
+    const { skuId, price, createdAt: now, expiresAt, ttlSeconds } = resolved;
+    const issuedAtSec = Math.floor(now / 1000);
+    const expiresAtSec = Math.floor(expiresAt / 1000);
 
     const mandateId = `cart_eph_${skuId}`;
     const amountMinor = Math.round(price * 100);

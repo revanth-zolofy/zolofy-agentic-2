@@ -375,7 +375,7 @@ export default function OpenCommercePage() {
               <a href="#traces" className="hover:text-zinc-950">Ledger</a>
               <a href="#mandates" className="hover:text-zinc-950">Mandates</a>
               <a href="#mcp" className="hover:text-zinc-950">MCP</a>
-              <a href="/opencommerce" className="hover:text-zinc-950">Merchant onboarding</a>
+              <a href="/create" className="hover:text-zinc-950">Merchant onboarding</a>
               <a href="#demo" className="hover:text-zinc-950">Demo</a>
             </div>
           </div>

@@ -20,6 +20,9 @@
 /* ------------------------------------------------------------------ */
 
 import type { CommerceEvent, MandateRecord } from '../../../packages/opencommerce-core/src/index';
+import { effectiveMandateStatus } from '../_lib/mandate-status';
+
+export { effectiveMandateStatus };
 
 type Authority = 'resolution' | 'merchant' | 'buyer' | 'mandate' | 'execution';
 
@@ -104,22 +107,6 @@ function payloadDetail(event: CommerceEvent): string | undefined {
   if (typeof payload.provider_reference === 'string') parts.push(payload.provider_reference);
   if (typeof payload.failure_code === 'string') parts.push(payload.failure_code);
   return parts.length === 0 ? undefined : parts.join(' · ');
-}
-
-/**
- * A Mandate's status as a reader should act on it.
- *
- * Expiry in Core is derived, never scheduled: a Mandate whose TTL has passed
- * stays `active` in storage until some operation lazily expires it. Showing
- * that as "active" would tell a buyer they hold usable authority when they do
- * not, so the lapse is surfaced here from the record's own expires_at.
- */
-export function effectiveMandateStatus(
-  mandate: MandateRecord,
-  now: number,
-): 'active' | 'lapsed' | 'consumed' | 'expired' | 'revoked' {
-  if (mandate.status !== 'active') return mandate.status;
-  return now >= Date.parse(mandate.body.expires_at) ? 'lapsed' : 'active';
 }
 
 const MANDATE_STATE_LABEL: Readonly<Record<string, string>> = Object.freeze({

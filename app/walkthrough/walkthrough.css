@@ -1,0 +1,358 @@
+/* ------------------------------------------------------------------ */
+/*  Guided walkthrough — structural layer on top of the light theme     */
+/*  tokens in ./theme.css.                                              */
+/*                                                                     */
+/*  The five stages read as one transaction unfolding rather than as    */
+/*  five unrelated cards: a single rail runs the length of the page,    */
+/*  each stage carries a plain LIVE / RECORDED tag so a reader always    */
+/*  knows whether they are driving the resolver or reading history,     */
+/*  and the one stage where the commercial answer appears gets the      */
+/*  page's one moment of purple emphasis.                              */
+/* ------------------------------------------------------------------ */
+
+/* ---- stage spine ---------------------------------------------------- */
+
+.wt-stage {
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0, 1fr);
+  column-gap: 22px;
+  position: relative;
+}
+
+.wt-stage__rail { position: relative; display: flex; justify-content: center; }
+.wt-stage__rail::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--wt-border-2);
+}
+.wt-stage--last .wt-stage__rail::before { bottom: auto; height: 26px; }
+
+.wt-stage__n {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  margin-top: 14px;
+  border-radius: 999px;
+  border: 1px solid var(--wt-border-2);
+  background: #FFFFFF;
+  box-shadow: var(--wt-shadow-sm);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  color: var(--wt-text-3);
+}
+
+.wt-stage--key .wt-stage__n {
+  border-color: var(--wt-accent-border);
+  background: var(--wt-accent-soft);
+  color: var(--wt-accent-ink);
+  box-shadow: 0 0 0 4px #fff, var(--wt-shadow-accent);
+}
+
+.wt-stage__body { min-width: 0; padding-block: 6px 68px; }
+.wt-stage--last .wt-stage__body { padding-bottom: 0; }
+
+.wt-stage__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+.wt-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px 3px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.wt-tag--live {
+  color: var(--wt-accent-ink);
+  background: var(--wt-accent-soft);
+  border: 1px solid var(--wt-accent-border);
+}
+.wt-tag--live .wt-dot { background: var(--wt-accent); animation: wt-pulse 2.2s ease-in-out infinite; }
+
+.wt-tag--recorded {
+  color: var(--wt-text-3);
+  background: var(--wt-bg-2);
+  border: 1px solid var(--wt-border-2);
+}
+.wt-tag--recorded .wt-dot { background: var(--wt-text-4); }
+
+@keyframes wt-pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.35; }
+}
+
+@media (max-width: 767px) {
+  .wt-stage { grid-template-columns: 2rem minmax(0, 1fr); column-gap: 14px; }
+  .wt-stage__n { width: 27px; height: 27px; font-size: 10.5px; margin-top: 9px; }
+  .wt-stage__body { padding-block: 3px 52px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wt-tag--live .wt-dot { animation: none; }
+}
+
+/* ---- the resolved offer: the page's largest moment -------------------- */
+
+.wt-offer {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--wt-r-lg);
+  background: #FFFFFF;
+  border: 1px solid var(--wt-accent-border);
+  box-shadow: var(--wt-shadow-accent), var(--wt-shadow-md);
+}
+
+.wt-offer__bar {
+  height: 3px;
+  background: linear-gradient(90deg, var(--wt-accent) 0%, #B7A6FF 100%);
+}
+
+.wt-amount {
+  display: block;
+  font-size: clamp(2.75rem, 6.6vw, 4.5rem);
+  line-height: 1;
+  font-weight: 660;
+  letter-spacing: -0.04em;
+  color: var(--wt-text);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* The amount changes value, not position: a brief purple tint says
+ * "this recomputed" without the number ever moving under the reader. */
+@keyframes wt-recomputed {
+  0%   { color: var(--wt-accent-ink); }
+  100% { color: var(--wt-text); }
+}
+.wt-amount[data-recomputed='true'] { animation: wt-recomputed 900ms var(--wt-ease); }
+
+@media (prefers-reduced-motion: reduce) {
+  .wt-amount[data-recomputed='true'] { animation: none; }
+}
+
+/* ---- nights control ----------------------------------------------------- */
+
+.wt-nights {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--wt-border-2);
+  border-radius: var(--wt-r);
+  background: var(--wt-bg-2);
+}
+.wt-nights:focus-within { border-color: var(--wt-accent-border); background: #FFFFFF; }
+
+.wt-nights__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--wt-r-sm);
+  color: var(--wt-text-2);
+  font-size: 17px;
+  line-height: 1;
+  transition: background-color 140ms var(--wt-ease), color 140ms var(--wt-ease);
+}
+.wt-nights__btn:hover:not(:disabled) { background: #FFFFFF; color: var(--wt-accent-ink); box-shadow: var(--wt-shadow-sm); }
+.wt-nights__btn:disabled { color: var(--wt-border-3); cursor: not-allowed; }
+
+.wt-nights__field {
+  width: 4.25rem;
+  height: 36px;
+  border: 0;
+  background: transparent;
+  text-align: center;
+  font-family: var(--font-zolofy-mono), ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 17px;
+  font-weight: 650;
+  color: var(--wt-text);
+  font-feature-settings: "tnum" 1;
+  -moz-appearance: textfield;
+}
+.wt-nights__field::-webkit-outer-spin-button,
+.wt-nights__field::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+/* ---- authority state rows ----------------------------------------------- */
+
+.wt-state {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 13px 18px 13px 16px;
+  border-top: 1px solid var(--wt-border);
+  border-left: 3px solid var(--wt-tone, var(--wt-border-2));
+}
+.wt-state:first-child { border-top: 0; }
+
+.wt-state__label { font-size: 0.875rem; font-weight: 550; letter-spacing: -0.008em; color: var(--wt-text); }
+
+.wt-state__authority {
+  display: block;
+  margin-top: 2px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--wt-tone, var(--wt-text-4));
+}
+
+.wt-state__value {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--wt-tone, var(--wt-border-3)) 40%, transparent);
+  background: color-mix(in srgb, var(--wt-tone, #FFFFFF) 12%, white);
+  font-family: var(--font-zolofy-mono), ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.008em;
+  color: var(--wt-tone, var(--wt-text-2));
+  white-space: nowrap;
+}
+
+.wt-state__value--idle {
+  border-style: dashed;
+  border-color: var(--wt-border-3);
+  background: transparent;
+  color: var(--wt-text-4);
+}
+
+/* ---- execution transition ------------------------------------------------ */
+
+.wt-step {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: 14px;
+}
+
+.wt-step__rail { position: relative; display: flex; justify-content: center; }
+.wt-step__rail::before {
+  content: '';
+  position: absolute;
+  top: 17px;
+  bottom: -1px;
+  width: 1px;
+  background: var(--wt-tone, var(--wt-border-2));
+  opacity: 0.55;
+}
+.wt-step:last-child .wt-step__rail::before { display: none; }
+
+.wt-step__pip {
+  position: relative;
+  z-index: 1;
+  margin-top: 10px;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--wt-tone, var(--wt-text-4));
+  box-shadow: 0 0 0 3px #FFFFFF;
+}
+
+.wt-step__body { min-width: 0; padding-block: 3px 20px; }
+.wt-step:last-child .wt-step__body { padding-bottom: 0; }
+
+/* ---- Commerce Trace timeline --------------------------------------------- */
+
+.wt-trace { list-style: none; margin: 0; }
+
+.wt-trace__item {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr);
+  column-gap: 14px;
+}
+
+.wt-trace__rail { position: relative; display: flex; justify-content: center; }
+.wt-trace__rail::before {
+  content: '';
+  position: absolute;
+  top: 17px;
+  bottom: -1px;
+  width: 1px;
+  background: var(--wt-tr, var(--wt-border-2));
+  opacity: 0.55;
+}
+.wt-trace__item:last-child .wt-trace__rail::before { display: none; }
+
+.wt-trace__pip {
+  position: relative;
+  z-index: 1;
+  margin-top: 10px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--wt-tr, var(--wt-text-4));
+  box-shadow: 0 0 0 3px #FFFFFF;
+}
+
+.wt-trace__body { min-width: 0; padding-block: 4px 18px; }
+.wt-trace__item:last-child .wt-trace__body { padding-bottom: 0; }
+
+.wt-trace__top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.wt-trace__label { font-size: 0.875rem; font-weight: 550; letter-spacing: -0.01em; color: var(--wt-text); }
+.wt-trace__at { font-size: 11px; color: var(--wt-text-4); flex-shrink: 0; }
+.wt-trace__auth {
+  display: block;
+  margin-top: 2px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--wt-tr, var(--wt-text-4));
+}
+.wt-trace__type {
+  display: block;
+  margin-top: 1px;
+  font-size: 11px;
+  color: var(--wt-text-4);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- inspection disclosure ------------------------------------------------ */
+
+.wt-inspect { border: 1px solid var(--wt-border-2); border-radius: var(--wt-r-lg); background: #FFFFFF; box-shadow: var(--wt-shadow-sm); }
+
+.wt-inspect > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 15px 20px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--wt-text);
+  border-radius: var(--wt-r-lg);
+}
+.wt-inspect > summary::-webkit-details-marker { display: none; }
+.wt-inspect > summary:hover { color: var(--wt-accent-ink); }
+
+.wt-inspect__chevron { transition: transform 200ms var(--wt-ease); color: var(--wt-text-3); }
+.wt-inspect[open] .wt-inspect__chevron { transform: rotate(90deg); }
+.wt-inspect[open] > summary {
+  border-bottom: 1px solid var(--wt-border);
+  border-radius: var(--wt-r-lg) var(--wt-r-lg) 0 0;
+  background: var(--wt-bg-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wt-inspect__chevron { transition: none; }
+}
