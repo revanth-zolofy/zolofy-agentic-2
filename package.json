@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "dev": "next dev -p 3000",
-    "build": "next build",
+    "build": "npx --yes tsx scripts/production-bootstrap.ts && next build",
     "start": "next start",
     "lint": "next lint",
     "proof:agent": "npx tsx scripts/external-agent-proof.ts",
