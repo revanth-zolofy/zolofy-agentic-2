@@ -13,6 +13,19 @@
 /*  So the migration runs there, using the injected credential, and the */
 /*  secret is never revealed to anyone in order to deploy.              */
 /*                                                                     */
+/*  ENVIRONMENT GATE (added for preview safety)                         */
+/*                                                                     */
+/*  The bootstrap used to run whenever DATABASE_URL was present. Vercel */
+/*  makes Sensitive variables available to BOTH production and preview  */
+/*  builds, so a preview carrying a production-looking DATABASE_URL     */
+/*  would migrate and seed the production database.                     */
+/*                                                                     */
+/*  The gate now runs FIRST, before any database connection:            */
+/*    VERCEL_ENV=preview   -> skip (never touch a database)             */
+/*    VERCEL_ENV=production -> run                                     */
+/*    test / ambiguous      -> refuse (fail safe)                       */
+/*    local (no Vercel)     -> existing NODE_ENV-based behaviour        */
+/*                                                                     */
 /*  TWO DIFFERENT OPERATIONS, DELIBERATELY TREATED DIFFERENTLY           */
 /*                                                                     */
 /*    Migrations   run every build. They are idempotent, checksummed    */
@@ -34,14 +47,33 @@ import { join } from 'node:path';
 import { applyOpenCommerceMigrations } from '../app/opencommerce/_server/migrations';
 import { createOpenCommerceDatabase } from '../app/opencommerce/_server/database';
 import { importShowcaseBundle, readBundle } from './import-showcase-merchant';
+import { decideBootstrap } from './bootstrap-environment.ts';
 
 const SHOWCASE_SLUG = process.env.SHOWCASE_BOOTSTRAP_SLUG ?? 'aaliareef';
 
 async function main(): Promise<void> {
+  const decision = decideBootstrap(process.env);
+
+  if (decision.action === 'skip') {
+    console.log(`[bootstrap] ${decision.reason}`);
+    return;
+  }
+
+  if (decision.action === 'refuse') {
+    console.error(`[bootstrap] ${decision.reason}`);
+    /* Fail the build rather than deploy against a database whose schema
+     * was not established, and rather than ever letting an ambiguous or
+     * test environment reach a production database. */
+    process.exitCode = 1;
+    return;
+  }
+
   const databaseUrl = process.env.DATABASE_URL;
 
-  /* A preview build, or a local `next build`, has no production database
-   * and must not fail because of it. Only skip -- never invent a target. */
+  /* A local `next build`, or a production build with no database, has no
+   * database and must not fail because of it. Only skip -- never invent a
+   * target. The environment gate above has already run, so this skip is
+   * reachable only for an explicitly authorized environment. */
   if (databaseUrl === undefined || databaseUrl.trim() === '') {
     console.log('[bootstrap] DATABASE_URL not present; skipping migrations and showcase import.');
     return;

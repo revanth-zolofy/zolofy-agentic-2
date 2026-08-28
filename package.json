@@ -11,6 +11,7 @@
     "proof:agent": "npx tsx scripts/external-agent-proof.ts",
     "proof:trace": "npx tsx scripts/commerce-trace-proof.ts",
     "test:core": "node --test \"packages/opencommerce-core/test/**/*.test.ts\"",
+    "test:bootstrap": "npx --yes tsx --test scripts/bootstrap-environment.test.ts",
     "typecheck:core": "tsc --noEmit -p packages/opencommerce-core/tsconfig.json && tsc --noEmit -p packages/opencommerce-core/tsconfig.test.json",
     "db:opencommerce:migrate": "npx --yes tsx scripts/opencommerce-db-migrate.ts",
     "db:opencommerce:seed-demo": "npx --yes tsx scripts/seed-opencommerce-demo.ts",
