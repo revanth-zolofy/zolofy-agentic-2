@@ -6,6 +6,8 @@ import {
   acceptQuote,
   createEvent,
   doubtExecutionAttempt,
+  assertValidExternalAssertion,
+  digestExternalAssertionPayload,
   failExecutionAttempt,
   reserveExecutionAttempt,
   succeedExecutionAttempt,
@@ -19,6 +21,7 @@ import { createOpenCommerceDatabase } from './database';
 import { applyOpenCommerceMigrations } from './migrations';
 import {
   PostgresContractRepository,
+  PostgresExternalAssertionRepository,
   PostgresEventRepository,
   PostgresExecutionRepository,
   PostgresMandateRepository,
@@ -764,6 +767,116 @@ describe('PR5 PostgreSQL persistence', { concurrency: false }, () => {
     assert.deepEqual(
       await new PostgresSessionRepository(sql).getSession(result.session.merchant_id, result.session.session_id),
       result.session,
+    );
+  });
+
+  it('persists opaque ExternalAssertions, replays identical content, and rejects conflicts', async () => {
+    const session = await createPersistedSession(
+      'create:assertion:replay',
+      'session:assertion:replay',
+      'quote:assertion:replay',
+    );
+    const payload = { source_reference: 'provider-ref-42', availability: { units: 1 } };
+    const assertion = assertValidExternalAssertion({
+      assertion_id: 'assertion:replay',
+      merchant_id: session.session.merchant_id,
+      session_id: session.session.session_id,
+      provider: 'Provider Gateway / opaque',
+      assertion_type: 'provider.availability.snapshot',
+      payload,
+      payload_digest: await digestExternalAssertionPayload(payload),
+      received_at: '2026-08-28T10:00:00.000Z',
+      provider_asserted_at: '2026-08-28T09:59:00.000Z',
+    });
+    const repository = new PostgresExternalAssertionRepository(sql);
+    const first = await repository.putAssertion(session.session.merchant_id, assertion);
+    assert.equal(first.provider, assertion.provider);
+    assert.equal(first.assertion_type, assertion.assertion_type);
+    assert.equal(first.provider_asserted_at, assertion.provider_asserted_at);
+    assert.equal(first.valid_until, undefined);
+    assert.deepEqual(
+      await repository.putAssertion(session.session.merchant_id, assertion),
+      first,
+    );
+    assert.equal(
+      (await repository.listSessionAssertions(session.session.merchant_id, session.session.session_id)).length,
+      1,
+    );
+
+    await assert.rejects(
+      repository.putAssertion(session.session.merchant_id, assertValidExternalAssertion({
+        ...assertion,
+        provider: 'Another opaque provider',
+      })),
+      (error: unknown) => error instanceof PostgresRepositoryError
+        && error.code === 'EXTERNAL_ASSERTION_CONFLICT',
+    );
+    await assert.rejects(
+      sql`UPDATE opencommerce_external_assertions
+          SET payload = '{"altered":true}'::jsonb
+          WHERE merchant_id = ${session.session.merchant_id} AND assertion_id = ${assertion.assertion_id}`,
+      /immutable/i,
+    );
+  });
+
+  it('requires an ExternalAssertion supersession target in the same merchant Session', async () => {
+    const firstSession = await createPersistedSession(
+      'create:assertion:supersession:first',
+      'session:assertion:supersession:first',
+      'quote:assertion:supersession:first',
+    );
+    const otherSession = await createPersistedSession(
+      'create:assertion:supersession:other',
+      'session:assertion:supersession:other',
+      'quote:assertion:supersession:other',
+    );
+    const repository = new PostgresExternalAssertionRepository(sql);
+    const payload = { revision: 1 };
+    const base = assertValidExternalAssertion({
+      assertion_id: 'assertion:supersession:base',
+      merchant_id: firstSession.session.merchant_id,
+      session_id: firstSession.session.session_id,
+      provider: 'provider.example',
+      assertion_type: 'example.snapshot',
+      payload,
+      payload_digest: await digestExternalAssertionPayload(payload),
+      received_at: '2026-08-28T10:00:00.000Z',
+      valid_until: '2026-08-28T10:15:00.000Z',
+    });
+    await repository.putAssertion(base.merchant_id, base);
+
+    const replacementPayload = { revision: 2 };
+    const successor = assertValidExternalAssertion({
+      ...base,
+      assertion_id: 'assertion:supersession:next',
+      payload: replacementPayload,
+      payload_digest: await digestExternalAssertionPayload(replacementPayload),
+      received_at: '2026-08-28T10:01:00.000Z',
+      supersedes_assertion_id: base.assertion_id,
+    });
+    assert.equal(
+      (await repository.putAssertion(base.merchant_id, successor)).supersedes_assertion_id,
+      base.assertion_id,
+    );
+
+    await assert.rejects(
+      repository.putAssertion(base.merchant_id, assertValidExternalAssertion({
+        ...successor,
+        assertion_id: 'assertion:supersession:missing',
+        supersedes_assertion_id: 'assertion:missing',
+      })),
+      (error: unknown) => error instanceof PostgresRepositoryError
+        && error.code === 'EXTERNAL_ASSERTION_SUPERSESSION_INVALID',
+    );
+    await assert.rejects(
+      repository.putAssertion(base.merchant_id, assertValidExternalAssertion({
+        ...successor,
+        assertion_id: 'assertion:supersession:cross-session',
+        session_id: otherSession.session.session_id,
+        supersedes_assertion_id: base.assertion_id,
+      })),
+      (error: unknown) => error instanceof PostgresRepositoryError
+        && error.code === 'EXTERNAL_ASSERTION_SUPERSESSION_INVALID',
     );
   });
 

@@ -16,6 +16,10 @@ export type {
 } from './mandate-authorization.ts';
 export type { ExecutionRepository, ExecutionAttemptId } from './execution-repository.ts';
 export type {
+  ExternalAssertionRepository,
+  ExternalAssertionId,
+} from './external-assertion-repository.ts';
+export type {
   ExecutionAdapter,
   ExecutionAdapterRequest,
   ExecutionAdapterOutcome,

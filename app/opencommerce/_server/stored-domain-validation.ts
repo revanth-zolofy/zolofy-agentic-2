@@ -5,6 +5,7 @@ import {
   assertValidSession,
   assertValidMandateRecord,
   assertValidExecutionAttempt,
+  assertValidExternalAssertion,
   isEventType,
   isMoney,
   isSupportedCurrency,
@@ -17,6 +18,7 @@ import {
   type CommerceSession,
   type MandateRecord,
   type ExecutionAttempt,
+  type ExternalAssertion,
 } from '../../../packages/opencommerce-core/src/index';
 
 export class StoredDomainError extends Error {
@@ -263,6 +265,23 @@ export function loadStoredExecution(candidate: unknown, merchantId: string): Exe
     );
   }
   return execution;
+}
+
+export function loadStoredExternalAssertion(
+  candidate: unknown,
+  merchantId: string,
+): ExternalAssertion {
+  const assertion = assertValidExternalAssertion(candidate);
+  if (assertion.merchant_id !== merchantId) {
+    throw new StoredDomainError('MERCHANT_SCOPE_MISMATCH', 'Stored ExternalAssertion crossed merchant scope');
+  }
+  if (canonical(assertion) !== canonical(candidate)) {
+    throw new StoredDomainError(
+      'MALFORMED_STORED_EXTERNAL_ASSERTION',
+      'Stored ExternalAssertion differs from its validated reconstruction',
+    );
+  }
+  return assertion;
 }
 
 export function quoteWithoutStatus(quote: Quote): string {

@@ -32,6 +32,7 @@ export * from './quote/index.ts';
 export * from './session/index.ts';
 export * from './mandate/index.ts';
 export * from './execution/index.ts';
+export * from './external-assertion/index.ts';
 export * from './events/index.ts';
 export * from './ports/index.ts';
 export * from './application/index.ts';

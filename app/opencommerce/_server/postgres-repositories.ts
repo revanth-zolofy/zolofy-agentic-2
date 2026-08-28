@@ -23,6 +23,9 @@ import {
   type MandateSummary,
   type ExecutionAttempt,
   type ExecutionRepository,
+  type ExternalAssertion,
+  type ExternalAssertionRepository,
+  verifyExternalAssertionDigest,
 } from '../../../packages/opencommerce-core/src/index';
 import type { MerchantLabDraftDocument } from '../_lib/draft-schema';
 import {
@@ -33,6 +36,7 @@ import type { OpenCommerceQueryable } from './database';
 import {
   loadStoredEvent,
   loadStoredExecution,
+  loadStoredExternalAssertion,
   loadStoredMandate,
   loadStoredQuote,
   loadStoredSession,
@@ -55,6 +59,8 @@ export type PostgresRepositoryErrorCode =
   | 'SESSION_CONTRACT_MISMATCH'
   | 'SESSION_QUOTE_MISMATCH'
   | 'SESSION_AUTHORIZATION_INVALID'
+  | 'EXTERNAL_ASSERTION_CONFLICT'
+  | 'EXTERNAL_ASSERTION_SUPERSESSION_INVALID'
   | 'MANDATE_INVALID'
   | 'MANDATE_NOT_FOUND'
   | 'MANDATE_IMMUTABLE'
@@ -1618,5 +1624,128 @@ export class PostgresMerchantProfileRepository {
       throw new PostgresRepositoryError('MERCHANT_PROFILE_UNAVAILABLE', 'Profile save returned no row');
     }
     return profileFromRow(rows[0]);
+  }
+}
+
+type ExternalAssertionRow = {
+  readonly merchant_id: string;
+  readonly assertion_id: string;
+  readonly session_id: string;
+  readonly provider: string;
+  readonly assertion_type: string;
+  readonly payload: unknown;
+  readonly payload_digest: string;
+  readonly received_at: Date | string;
+  readonly provider_asserted_at: Date | string | null;
+  readonly valid_until: Date | string | null;
+  readonly supersedes_assertion_id: string | null;
+};
+
+function externalAssertionFromRow(
+  row: ExternalAssertionRow,
+  merchantId: string,
+): ExternalAssertion {
+  const projected = loadStoredExternalAssertion({
+    assertion_id: row.assertion_id,
+    merchant_id: row.merchant_id,
+    session_id: row.session_id,
+    provider: row.provider,
+    assertion_type: row.assertion_type,
+    payload: row.payload,
+    payload_digest: row.payload_digest,
+    received_at: iso(row.received_at),
+    ...(row.provider_asserted_at === null
+      ? {}
+      : { provider_asserted_at: iso(row.provider_asserted_at) }),
+    ...(row.valid_until === null ? {} : { valid_until: iso(row.valid_until) }),
+    ...(row.supersedes_assertion_id === null
+      ? {}
+      : { supersedes_assertion_id: row.supersedes_assertion_id }),
+  }, merchantId);
+  return projected;
+}
+
+export class PostgresExternalAssertionRepository implements ExternalAssertionRepository {
+  constructor(private readonly sql: OpenCommerceQueryable) {}
+
+  async putAssertion(
+    merchantId: MerchantId,
+    assertion: ExternalAssertion,
+  ): Promise<ExternalAssertion> {
+    const candidate = loadStoredExternalAssertion(assertion, merchantId);
+    if (!(await verifyExternalAssertionDigest(candidate))) {
+      throw new PostgresRepositoryError(
+        'STORAGE_CORRUPT',
+        'ExternalAssertion payload does not match its declared digest',
+      );
+    }
+    if (candidate.supersedes_assertion_id !== undefined) {
+      const superseded = await this.getAssertion(merchantId, candidate.supersedes_assertion_id);
+      if (superseded === null || superseded.session_id !== candidate.session_id) {
+        throw new PostgresRepositoryError(
+          'EXTERNAL_ASSERTION_SUPERSESSION_INVALID',
+          'supersedes_assertion_id must reference an assertion in the same merchant and Session',
+        );
+      }
+    }
+    await ensureMerchant(this.sql, merchantId);
+    const rows = await this.sql<ExternalAssertionRow[]>`
+      INSERT INTO opencommerce_external_assertions (
+        merchant_id, assertion_id, session_id, provider, assertion_type, payload,
+        payload_digest, received_at, provider_asserted_at, valid_until, supersedes_assertion_id
+      ) VALUES (
+        ${merchantId}, ${candidate.assertion_id}, ${candidate.session_id},
+        ${candidate.provider}, ${candidate.assertion_type}, ${json(this.sql, candidate.payload)},
+        ${candidate.payload_digest}, ${candidate.received_at},
+        ${candidate.provider_asserted_at ?? null}, ${candidate.valid_until ?? null},
+        ${candidate.supersedes_assertion_id ?? null}
+      )
+      ON CONFLICT (merchant_id, assertion_id) DO NOTHING
+      RETURNING merchant_id, assertion_id, session_id, provider, assertion_type, payload,
+                payload_digest, received_at, provider_asserted_at, valid_until, supersedes_assertion_id
+    `;
+    if (rows[0] !== undefined) return externalAssertionFromRow(rows[0], merchantId);
+    const existing = await this.getAssertion(merchantId, candidate.assertion_id);
+    if (existing === null) {
+      throw new PostgresRepositoryError(
+        'STORAGE_CORRUPT',
+        'ExternalAssertion insert conflicted but no stored record was found',
+      );
+    }
+    if (canonicalize(existing) !== canonicalize(candidate)) {
+      throw new PostgresRepositoryError(
+        'EXTERNAL_ASSERTION_CONFLICT',
+        'assertion_id is already bound to different immutable ExternalAssertion contents',
+      );
+    }
+    return existing;
+  }
+
+  async getAssertion(
+    merchantId: MerchantId,
+    assertionId: string,
+  ): Promise<ExternalAssertion | null> {
+    const rows = await this.sql<ExternalAssertionRow[]>`
+      SELECT merchant_id, assertion_id, session_id, provider, assertion_type, payload, payload_digest,
+             received_at, provider_asserted_at, valid_until, supersedes_assertion_id
+      FROM opencommerce_external_assertions
+      WHERE merchant_id = ${merchantId} AND assertion_id = ${assertionId}
+      LIMIT 1
+    `;
+    return rows[0] === undefined ? null : externalAssertionFromRow(rows[0], merchantId);
+  }
+
+  async listSessionAssertions(
+    merchantId: MerchantId,
+    sessionId: string,
+  ): Promise<readonly ExternalAssertion[]> {
+    const rows = await this.sql<ExternalAssertionRow[]>`
+      SELECT merchant_id, assertion_id, session_id, provider, assertion_type, payload, payload_digest,
+             received_at, provider_asserted_at, valid_until, supersedes_assertion_id
+      FROM opencommerce_external_assertions
+      WHERE merchant_id = ${merchantId} AND session_id = ${sessionId}
+      ORDER BY received_at, assertion_id
+    `;
+    return rows.map((row) => externalAssertionFromRow(row, merchantId));
   }
 }
