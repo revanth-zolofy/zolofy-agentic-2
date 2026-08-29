@@ -33,10 +33,10 @@ authority. It becomes commerce only by being compiled, hashed, validated and pub
 immutable `opencommerce_contracts` row, in one transaction, through the same repository method every
 other publication path uses.
 
-## Business Profile (presentation)
+## Business Profile (presentation and authoring metadata)
 
 `0008_opencommerce_merchant_profiles.sql` adds `opencommerce_merchant_profiles`: one mutable row per
-merchant holding a JSON document of **presentation and distribution** metadata only.
+merchant holding a JSON document outside the commercial contract lifecycle.
 
 | Field | Meaning |
 |---|---|
@@ -44,6 +44,8 @@ merchant holding a JSON document of **presentation and distribution** metadata o
 | `logo_image_url`, `cover_image_url`, `accent_color` | brand identity |
 | `offering_media` | offering **item id** -> `{ image_url }` |
 | `vibe_enabled` | whether `/vibe/[merchantSlug]` is a public surface |
+| `primary_vertical` | onboarding-time Lodging, Food or Shopping classification |
+| `capability_packs` | enabled configuration-pack identifiers; additional packs may be enabled later |
 
 Three properties matter, and all three are structural rather than conventional:
 
@@ -58,6 +60,9 @@ Three properties matter, and all three are structural rather than conventional:
    independent facts -- published commerce *and* an explicit merchant decision to expose it. See
    `readPublicVibeExperience()` in `app/opencommerce/_server/application.ts`, which is the single
    gate shared by the `/vibe/[merchantSlug]` page and all three `/api/opencommerce/vibe/*` routes.
+4. **Vertical metadata is not runtime behavior.** `primary_vertical` and `capability_packs` are
+   parsed through the application registry and may shape authoring UI, but no resolver, Quote,
+   Session, Mandate, policy or execution code reads them.
 
 The profile is read and written through `/api/opencommerce/core/merchants/[merchantId]/profile`
 (admin-gated, like every other merchant-control route). The public buyer path only ever *reads*, and

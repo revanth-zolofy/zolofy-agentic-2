@@ -17,14 +17,10 @@ merchant_private_key.pem
 .mcp.json
 .tmp/
 .convex/
-skills-lock.json
+skills/
 
 # ── research and scratch material ──
 *.pdf
-deep-research-report.md
-design-brief.md
-IDEA.md
-DESIGN.md
 ARCHITECTURE.md
 CONTRIBUTING.md
 

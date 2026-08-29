@@ -6,8 +6,8 @@
 2. [`ARCHITECTURE.md`](ARCHITECTURE.md) — how it fits together
 3. [`ROADMAP.md`](ROADMAP.md) — what is next and why
 
-`CLAUDE.md` is the working agreement for AI agents operating in this repository. If you
-are using one, it will read that file; you do not need to.
+`AGENTS.md` and `CLAUDE.md` are concise working agreements for Codex and Claude Code.
+Focused repository guidance lives in `skills/`.
 
 > **Note on licensing.** No `LICENSE` file exists yet, so the terms under which
 > contributions are accepted are not yet defined. See `ROADMAP.md` item 0.
@@ -19,9 +19,8 @@ are using one, it will read that file; you do not need to.
 **The repository documents the current implementation, not the historical evolution of
 the idea.**
 
-Historical material belongs in [`docs/archive/`](docs/archive/) — moved, not deleted.
-Something that was true a year ago is worth keeping and is actively harmful sitting
-next to something that is true now.
+Git history preserves superseded material. Do not keep a second archive of stale docs
+inside the active tree; update or delete them when the implementation changes.
 
 **Every meaningful architecture change updates `CURRENT_STATE.md` and whichever
 canonical technical document it affects, in the same pull request.** A change that

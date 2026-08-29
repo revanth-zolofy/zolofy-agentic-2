@@ -67,7 +67,7 @@ Verified live against `https://www.zolofy.co` on 2026-08-25 unless marked *(loca
   producing an approval boundary before checkout
 
 **OpenCommerce Core (not agent-reachable)** *(local)*
-- ✓ Pure, zero-I/O core package with 357 passing tests
+- ✓ Pure, zero-I/O core package with 371 passing tests
 - ✓ Content-addressed contract hash over a canonical commercial projection
 - ✓ Publication authority gate: a contract cannot go `draft → published` while any
   commercially influential value is unconfirmed
@@ -82,6 +82,9 @@ Verified live against `https://www.zolofy.co` on 2026-08-25 unless marked *(loca
   contract. The resolved offer itself has no edit affordance: line items are a
   consequence of the merchant's rules, not buyer-editable state
 - ✓ Presentation (names, images, branding) provably cannot enter a contract hash
+- ✓ Application-layer vertical registry with Lodging, Food and Shopping onboarding choices;
+  primary vertical and capability packs persist as mutable merchant metadata and do not enter
+  Core resolution, Quotes, Sessions, Mandates or execution
 
 ## In development
 
@@ -140,7 +143,8 @@ Real defects found while auditing, not hypotheticals.
 ## Keeping this file true
 
 The repository documents the current implementation, not the historical evolution of
-the idea. Historical material belongs in [`docs/archive/`](docs/archive/).
+the idea. Git history preserves superseded material; active documentation stays
+current.
 
 Every meaningful architecture change updates this file **and** whichever canonical
 technical document it affects, in the same pull request. A change that leaves this

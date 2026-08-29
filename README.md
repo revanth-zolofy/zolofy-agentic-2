@@ -171,10 +171,10 @@ the same database as `DATABASE_URL`. See [`docs/opencommerce-persistence.md`](do
 | [`docs/demos.md`](docs/demos.md) | Proofs, and exactly what is real in each |
 | [`docs/agent-integration.md`](docs/agent-integration.md) | Wire-level MCP guide |
 | [`docs/opencommerce-persistence.md`](docs/opencommerce-persistence.md) | Schema, migrations, env |
-| [`docs/archive/`](docs/archive/) | Superseded material, kept for history |
 
 This repository documents the **current implementation**, not the historical evolution
-of the idea. If something reads like a museum label, it belongs in `docs/archive/`.
+of the idea. Git history preserves superseded material; active documentation stays
+current.
 
 ## Contributing
 

@@ -98,6 +98,11 @@ Presentation — display names, logos, product photography — is stored **outsi
 contract entirely (`opencommerce_merchant_profiles`), so changing an image cannot move
 a contract hash or require an authority review.
 
+Vertical definitions sit one layer above Core. `primary_vertical` and capability-pack
+identifiers are open application metadata stored with the merchant profile; they shape onboarding
+and configuration suggestions only. Lodging, Food and Shopping are the initial registry entries,
+not Core enums. Resolution, Sessions, Mandates, policy and execution never branch on them.
+
 **Convex** is the earlier engine and has none of that: no hash, no review state, no
 publication gate. It is what the live MCP tools call.
 
@@ -177,7 +182,7 @@ convex/                 Convex schema, CPQ engine, UCP profile
 packages/opencommerce-core/   Pure runtime: contract, resolver, quote, mandate
 db/migrations/          PostgreSQL schema, applied in filename order
 docs/                   Canonical documentation
-docs/archive/           Superseded material
+skills/                 Focused repository guidance for coding agents
 ```
 
 `packages/opencommerce-core` is pure and dependency-free by enforced test: no I/O, no
@@ -204,5 +209,6 @@ Frozen — do not extend or link: `/merchant-lab`, `/opencommerce/[merchantSlug]
 
 - [`packages/opencommerce-core/README.md`](packages/opencommerce-core/README.md) — Core internals
 - [`docs/opencommerce-persistence.md`](docs/opencommerce-persistence.md) — schema, migrations, env
-- `CLAUDE.md` — working agreement for AI agents in this repo; product doctrine and
-  house rules. Not user-facing documentation.
+- [`AGENTS.md`](AGENTS.md) — concise Codex working agreement
+- [`CLAUDE.md`](CLAUDE.md) — concise Claude Code working agreement
+- [`skills/`](skills/) — reusable repo architecture, navigation, testing and release guidance
