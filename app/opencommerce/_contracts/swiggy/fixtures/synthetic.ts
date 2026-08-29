@@ -2,6 +2,8 @@ import type {
   CommandResult,
   ConfigureItemCommandInput,
   PrepareConfirmationCommandResult,
+  ResolveExistingCartCommandInput,
+  ResolveExistingCartCommandResult,
   SwiggyVibeExperience,
   UpdateCartCommandInput,
 } from '../contract';
@@ -16,7 +18,10 @@ const foodCart = {
   addressId: 'synthetic-address-001',
   items: [{
     cartItemId: 'synthetic-food-cart-item-001',
-    providerItemRef: 'synthetic-food-item-001',
+    providerReferences: {
+      menuItemId: 'synthetic-food-item-001',
+      restaurantId: 'synthetic-food-provider-001',
+    },
     title: 'Synthetic Vegetarian Dinner Set',
     quantity: 1,
     configurationDisplay: ['Serves 3', 'Medium spice'],
@@ -46,7 +51,10 @@ const instamartCart = {
   items: [
     {
       cartItemId: 'synthetic-instamart-cart-item-001',
-      providerItemRef: 'synthetic-instamart-item-001',
+      providerReferences: {
+        spinId: 'synthetic-instamart-spin-001',
+        skuId: 'synthetic-instamart-sku-001',
+      },
       title: 'Synthetic Party Snacks Bundle',
       quantity: 2,
       configurationDisplay: ['Vegetarian'],
@@ -55,7 +63,10 @@ const instamartCart = {
     },
     {
       cartItemId: 'synthetic-instamart-cart-item-002',
-      providerItemRef: 'synthetic-instamart-item-002',
+      providerReferences: {
+        spinId: 'synthetic-instamart-spin-002',
+        skuId: 'synthetic-instamart-sku-002',
+      },
       title: 'Synthetic Sparkling Drinks Pack',
       quantity: 1,
       configurationDisplay: ['6 cans'],
@@ -103,6 +114,15 @@ export const SYNTHETIC_MULTI_PLAN_EXPERIENCE = {
   experienceId: 'synthetic-experience-001',
   connectionStatus: 'connected',
   selectedAddressId: 'synthetic-address-001',
+  addresses: [{
+    addressId: 'synthetic-address-001',
+    displayLabel: 'Synthetic saved place',
+    displaySubtitle: 'Saved delivery location',
+    providerReferencesByDomain: {
+      food: { addressId: 'synthetic-food-address-001' },
+      instamart: { addressId: 'synthetic-instamart-address-001' },
+    },
+  }],
   plans: [
     {
       planId: 'synthetic-plan-food-001',
@@ -127,7 +147,10 @@ export const SYNTHETIC_MULTI_PLAN_EXPERIENCE = {
       }],
       candidates: [{
         candidateId: 'synthetic-food-candidate-001',
-        providerItemRef: 'synthetic-food-item-001',
+        providerReferences: {
+          menuItemId: 'synthetic-food-item-001',
+          restaurantId: 'synthetic-food-provider-001',
+        },
         domain: 'food',
         title: 'Synthetic Vegetarian Dinner Set',
         description: 'Synthetic candidate for contract tests.',
@@ -138,6 +161,23 @@ export const SYNTHETIC_MULTI_PLAN_EXPERIENCE = {
         availabilityDisplay: 'Available',
         configurationRequired: true,
         configurationSummary: ['Serves 3', 'Medium spice'],
+        configurationGroups: [{
+          groupId: 'synthetic-food-config-group-spice',
+          displayLabel: 'Spice level',
+          required: true,
+          minSelections: 1,
+          maxSelections: 1,
+          providerReferences: { groupId: 'synthetic-provider-group-spice' },
+          options: [{
+            optionId: 'synthetic-option-spice',
+            valueId: 'synthetic-value-medium',
+            displayLabel: 'Medium spice',
+            providerReferences: {
+              groupId: 'synthetic-provider-group-spice',
+              variationId: 'synthetic-provider-value-medium',
+            },
+          }],
+        }],
       }],
       selectedCandidateId: 'synthetic-food-candidate-001',
       cart: foodCart,
@@ -146,6 +186,7 @@ export const SYNTHETIC_MULTI_PLAN_EXPERIENCE = {
         providerCartRef: foodCart.providerCartRef,
         observedDigest: foodCart.digest,
         reconciledAt: '2026-08-29T10:01:00.000Z',
+        providerCart: foodCart,
       },
       confirmation: {
         status: 'ready',
@@ -186,7 +227,11 @@ export const SYNTHETIC_MULTI_PLAN_EXPERIENCE = {
       candidates: [
         {
           candidateId: 'synthetic-instamart-candidate-001',
-          providerItemRef: 'synthetic-instamart-item-001',
+          providerReferences: {
+            spinId: 'synthetic-instamart-spin-001',
+            skuId: 'synthetic-instamart-sku-001',
+            productId: 'synthetic-instamart-product-001',
+          },
           domain: 'instamart',
           title: 'Synthetic Party Snacks Bundle',
           description: 'Synthetic candidate for contract tests.',
@@ -197,10 +242,15 @@ export const SYNTHETIC_MULTI_PLAN_EXPERIENCE = {
           availabilityDisplay: 'Available',
           configurationRequired: false,
           configurationSummary: ['Vegetarian'],
+          configurationGroups: [],
         },
         {
           candidateId: 'synthetic-instamart-candidate-002',
-          providerItemRef: 'synthetic-instamart-item-002',
+          providerReferences: {
+            spinId: 'synthetic-instamart-spin-002',
+            skuId: 'synthetic-instamart-sku-002',
+            productId: 'synthetic-instamart-product-002',
+          },
           domain: 'instamart',
           title: 'Synthetic Sparkling Drinks Pack',
           description: 'Synthetic candidate for contract tests.',
@@ -211,6 +261,7 @@ export const SYNTHETIC_MULTI_PLAN_EXPERIENCE = {
           availabilityDisplay: 'Available',
           configurationRequired: false,
           configurationSummary: ['6 cans'],
+          configurationGroups: [],
         },
       ],
       selectedCandidateId: 'synthetic-instamart-candidate-001',
@@ -220,6 +271,7 @@ export const SYNTHETIC_MULTI_PLAN_EXPERIENCE = {
         providerCartRef: instamartCart.providerCartRef,
         observedDigest: instamartCart.digest,
         reconciledAt: '2026-08-29T10:01:30.000Z',
+        providerCart: instamartCart,
       },
       confirmation: {
         status: 'ready',
@@ -297,6 +349,59 @@ export const SYNTHETIC_UPDATE_CART_INPUT = {
   },
 } as const satisfies UpdateCartCommandInput;
 
+export const SYNTHETIC_ADD_TO_CART_INPUT = {
+  requestId: 'synthetic-request-cart-add-001',
+  experienceId: SYNTHETIC_MULTI_PLAN_EXPERIENCE.experienceId,
+  planId: 'synthetic-plan-instamart-001',
+  expectedDigest: instamartCart.digest,
+  mutation: {
+    kind: 'add',
+    providerReferences: {
+      spinId: 'synthetic-instamart-spin-001',
+      skuId: 'synthetic-instamart-sku-001',
+    },
+    quantity: 1,
+  },
+} as const satisfies UpdateCartCommandInput;
+
+export const SYNTHETIC_ADOPT_EXISTING_CART_INPUT = {
+  requestId: 'synthetic-request-reconcile-adopt-001',
+  experienceId: SYNTHETIC_MULTI_PLAN_EXPERIENCE.experienceId,
+  planId: 'synthetic-plan-food-001',
+  resolution: 'adopt',
+  expectedDigest: foodCart.digest,
+} as const satisfies ResolveExistingCartCommandInput;
+
+export const SYNTHETIC_REPLACE_EXISTING_CART_INPUT = {
+  requestId: 'synthetic-request-reconcile-replace-001',
+  experienceId: SYNTHETIC_MULTI_PLAN_EXPERIENCE.experienceId,
+  planId: 'synthetic-plan-instamart-001',
+  resolution: 'replace',
+  expectedDigest: instamartCart.digest,
+} as const satisfies ResolveExistingCartCommandInput;
+
+const syntheticAdoptedFoodPlan = {
+  ...SYNTHETIC_MULTI_PLAN_EXPERIENCE.plans[0],
+  status: 'cart_ready',
+  existingCart: {
+    ...SYNTHETIC_MULTI_PLAN_EXPERIENCE.plans[0].existingCart,
+    status: 'adopted',
+  },
+  confirmation: null,
+  updatedAt: '2026-08-29T10:02:00.000Z',
+} as const;
+
+export const SYNTHETIC_RESOLVE_EXISTING_CART_RESULT = {
+  ok: true,
+  requestId: SYNTHETIC_ADOPT_EXISTING_CART_INPUT.requestId,
+  data: {
+    plan: syntheticAdoptedFoodPlan,
+    existingCart: syntheticAdoptedFoodPlan.existingCart,
+    cart: foodCart,
+    digest: foodCart.digest,
+  },
+} as const satisfies ResolveExistingCartCommandResult;
+
 export const SYNTHETIC_PREPARE_CONFIRMATION_RESULT = {
   ok: true,
   requestId: 'synthetic-request-confirmation-001',
@@ -311,9 +416,9 @@ export const SYNTHETIC_COMMAND_ERROR_RESULT = {
   ok: false,
   requestId: 'synthetic-request-error-001',
   error: {
-    code: 'CART_STALE',
-    message: 'Synthetic cart digest is stale; refresh before retrying.',
-    retryable: true,
+    code: 'CART_RECONCILIATION_REQUIRED',
+    message: 'Synthetic provider cart requires explicit adopt or replace resolution.',
+    retryable: false,
     details: { expectedDigest: 'synthetic-cart-digest-prior' },
   },
 } as const satisfies CommandResult<never>;

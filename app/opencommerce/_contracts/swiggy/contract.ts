@@ -49,6 +49,8 @@ export type ExistingCartReconciliationState = {
   readonly providerCartRef: string | null;
   readonly observedDigest: string | null;
   readonly reconciledAt: string | null;
+  /** The provider cart observed when this reconciliation state was produced. */
+  readonly providerCart: ProviderCartSnapshot | null;
 };
 
 export type UserConstraint = {
@@ -76,9 +78,40 @@ export type ProviderRatingDisplay = {
   readonly source: 'swiggy';
 };
 
+/** Lossless opaque identifiers copied from a provider response. */
+export type ProviderReferenceSet = Readonly<Record<string, string>>;
+
+export type ProviderAddress = {
+  /** Stable application identifier consumed by selectAddress. */
+  readonly addressId: string;
+  readonly displayLabel: string;
+  readonly displaySubtitle?: string;
+  /** Domain-specific provider identifiers; never address PII or coordinates. */
+  readonly providerReferencesByDomain: Readonly<
+    Partial<Record<SwiggyDomain, ProviderReferenceSet>>
+  >;
+};
+
+export type ProviderConfigurationOption = {
+  readonly optionId: string;
+  readonly valueId: string;
+  readonly displayLabel: string;
+  readonly providerReferences: ProviderReferenceSet;
+};
+
+export type ProviderConfigurationGroup = {
+  readonly groupId: string;
+  readonly displayLabel: string;
+  readonly required?: boolean;
+  readonly minSelections?: number;
+  readonly maxSelections?: number;
+  readonly providerReferences: ProviderReferenceSet;
+  readonly options: readonly ProviderConfigurationOption[];
+};
+
 export type ProviderCandidate = {
   readonly candidateId: string;
-  readonly providerItemRef: string;
+  readonly providerReferences: ProviderReferenceSet;
   readonly domain: SwiggyDomain;
   readonly title: string;
   readonly description: string | null;
@@ -89,11 +122,12 @@ export type ProviderCandidate = {
   readonly availabilityDisplay: string | null;
   readonly configurationRequired: boolean;
   readonly configurationSummary: readonly string[];
+  readonly configurationGroups: readonly ProviderConfigurationGroup[];
 };
 
 export type ProviderCartItem = {
   readonly cartItemId: string;
-  readonly providerItemRef: string;
+  readonly providerReferences: ProviderReferenceSet;
   readonly title: string;
   readonly quantity: number;
   readonly configurationDisplay: readonly string[];
@@ -186,6 +220,7 @@ export type SwiggyVibeExperience = {
   readonly experienceId: string;
   readonly connectionStatus: SwiggyConnectionStatus;
   readonly selectedAddressId: string | null;
+  readonly addresses: readonly ProviderAddress[];
   /** Independent plans; a food plan and an Instamart plan never share cart state. */
   readonly plans: readonly SwiggyPlan[];
   /** Durable application history. Reauthentication must not clear this list. */
@@ -204,6 +239,7 @@ export const SWIGGY_ERROR_CODES = [
   'CONFIGURATION_REQUIRED',
   'CART_NOT_FOUND',
   'CART_STALE',
+  'CART_RECONCILIATION_REQUIRED',
   'DIGEST_MISMATCH',
   'REQUEST_CONFLICT',
   'PROVIDER_UNAVAILABLE',
@@ -252,6 +288,7 @@ export type DisconnectCommandResult = CommandResult<{
 }>;
 
 export type SelectAddressCommandInput = CommandInputBase & {
+  /** Stable application address identifier from experience.addresses. */
   readonly addressId: string;
 };
 export type SelectAddressCommandResult = CommandResult<{
@@ -330,7 +367,7 @@ export type ConfigureItemCommandResult = CommandResult<{
 export type CartMutation =
   | {
     readonly kind: 'add';
-    readonly providerItemRef: string;
+    readonly providerReferences: ProviderReferenceSet;
     readonly quantity: number;
   }
   | {
@@ -366,6 +403,23 @@ export type RefreshCartCommandResult = CommandResult<{
   readonly existingCart: ExistingCartReconciliationState;
 }>;
 
+export type ResolveExistingCartCommandInput = CommandInputBase & {
+  readonly planId: string;
+  /**
+   * adopt accepts the provider cart identified by expectedDigest.
+   * replace explicitly clears/rebuilds provider state; it is never implicit.
+   */
+  readonly resolution: 'adopt' | 'replace';
+  /** Digest of the provider cart the user reviewed before resolving. */
+  readonly expectedDigest: string;
+};
+export type ResolveExistingCartCommandResult = CommandResult<{
+  readonly plan: SwiggyPlan;
+  readonly existingCart: ExistingCartReconciliationState;
+  readonly cart: ProviderCartSnapshot | null;
+  readonly digest: string | null;
+}>;
+
 export type PrepareConfirmationCommandInput = CommandInputBase & {
   readonly planId: string;
   readonly expectedDigest: string;
@@ -388,6 +442,7 @@ export const SWIGGY_VIBE_COMMANDS = [
   'configureItem',
   'updateCart',
   'refreshCart',
+  'resolveExistingCart',
   'prepareConfirmation',
 ] as const;
 export type SwiggyCommandName = (typeof SWIGGY_VIBE_COMMANDS)[number];
@@ -405,5 +460,6 @@ export type SwiggyCommandContract = {
   readonly configureItem: { readonly input: ConfigureItemCommandInput; readonly result: ConfigureItemCommandResult };
   readonly updateCart: { readonly input: UpdateCartCommandInput; readonly result: UpdateCartCommandResult };
   readonly refreshCart: { readonly input: RefreshCartCommandInput; readonly result: RefreshCartCommandResult };
+  readonly resolveExistingCart: { readonly input: ResolveExistingCartCommandInput; readonly result: ResolveExistingCartCommandResult };
   readonly prepareConfirmation: { readonly input: PrepareConfirmationCommandInput; readonly result: PrepareConfirmationCommandResult };
 };
