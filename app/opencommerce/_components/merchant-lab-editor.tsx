@@ -68,6 +68,7 @@ import {
   sameMerchantProfile,
   type MerchantProfileDocument,
 } from '../_lib/merchant-profile';
+import { VERTICAL_DEFINITIONS } from '../_lib/vertical-registry';
 import { ASSET_ACCEPT_ATTRIBUTE } from '../_lib/asset';
 import { formatMinor } from '../_lib/merchant-lab-resolution';
 import { draftDocumentFromLegacyContract, importableFlows } from '../_lib/draft-import';
@@ -436,6 +437,15 @@ function BusinessProfileSection({
     setProfile((previous) => ({ ...previous, [key]: value }));
   }
 
+  function setCapabilityPack(packId: string, enabled: boolean) {
+    setProfile((previous) => ({
+      ...previous,
+      capability_packs: enabled
+        ? [...new Set([...previous.capability_packs, packId])]
+        : previous.capability_packs.filter((candidate) => candidate !== packId),
+    }));
+  }
+
   /* Two independent conditions, shown independently, because a merchant
    * whose buyer surface is dark deserves to know WHICH one is missing. */
   const published = publishedVersion !== null;
@@ -507,6 +517,49 @@ function BusinessProfileSection({
             onChange={(event) => set('description', event.target.value)}
           />
         </Field>
+
+        <div className="rounded-md border border-[color:var(--wt-border)] p-3">
+          <div className="wt-grid">
+            <Field label="Primary business type">
+              <Select
+                value={profile.primary_vertical ?? ''}
+                onChange={(value) => set('primary_vertical', value === '' ? undefined : value)}
+                options={[
+                  { value: '', label: 'Not selected' },
+                  ...VERTICAL_DEFINITIONS.map((definition) => ({
+                    value: definition.id,
+                    label: definition.label,
+                  })),
+                ]}
+              />
+            </Field>
+            <div>
+              <p className="text-[12px] font-medium text-[color:var(--wt-text-2)]">Capability packs</p>
+              <p className="mt-1 text-[11.5px] leading-relaxed text-[color:var(--wt-text-4)]">
+                These shape onboarding and configuration only. Enabling one does not change
+                prices, availability, resolution or execution behavior.
+              </p>
+            </div>
+          </div>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {VERTICAL_DEFINITIONS.flatMap((definition) => definition.capability_packs).map((pack) => (
+              <label key={pack.id} className="flex cursor-pointer items-start gap-2 rounded border border-[color:var(--wt-border)] p-2.5">
+                <input
+                  className="mt-0.5"
+                  type="checkbox"
+                  checked={profile.capability_packs.includes(pack.id)}
+                  onChange={(event) => setCapabilityPack(pack.id, event.target.checked)}
+                />
+                <span>
+                  <span className="block text-[12px] font-medium text-[color:var(--wt-text-2)]">{pack.label}</span>
+                  <span className="mt-0.5 block text-[11px] leading-relaxed text-[color:var(--wt-text-4)]">
+                    {pack.description}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </div>
 
         <div className="space-y-3">
           <ImageUploadField

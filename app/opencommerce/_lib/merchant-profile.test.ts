@@ -135,6 +135,8 @@ function profile(overrides: Partial<MerchantProfileDocument> = {}): MerchantProf
     logo_image_url: 'https://cdn.example.com/logo.svg',
     cover_image_url: 'https://cdn.example.com/cover.jpg',
     accent_color: '#6D28D9',
+    primary_vertical: 'shopping',
+    capability_packs: ['shopping.catalog'],
     vibe_enabled: true,
     offering_media: { plan_team: { image_url: PHOTO } },
     ...overrides,
@@ -142,6 +144,16 @@ function profile(overrides: Partial<MerchantProfileDocument> = {}): MerchantProf
 }
 
 describe('A profile only ever holds what it can safely render', () => {
+  it('keeps only registered authoring metadata', () => {
+    const parsed = parseMerchantProfile({
+      primary_vertical: 'food',
+      capability_packs: ['food.menu', 'shopping.returns', 'unknown.pack', 'food.menu'],
+    });
+    assert.equal(parsed.primary_vertical, 'food');
+    assert.deepEqual(parsed.capability_packs, ['food.menu', 'shopping.returns']);
+    assert.equal(parseMerchantProfile({ primary_vertical: 'unknown' }).primary_vertical, undefined);
+  });
+
   it('refuses every scheme except http, https and a same-origin path', () => {
     assert.equal(normalizeMediaUrl('javascript:alert(1)'), undefined);
     assert.equal(normalizeMediaUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='), undefined);
@@ -204,11 +216,20 @@ describe('Bootstrapping a profile from what a merchant already had', () => {
   });
 });
 
-describe('Presentation cannot reach the Commerce Contract', () => {
+describe('Presentation and onboarding metadata cannot reach the Commerce Contract', () => {
   it('leaves no trace of profile content anywhere in a compiled contract', async () => {
     const contract = await compile();
     const serialized = JSON.stringify(contract);
-    for (const value of [PHOTO, 'cdn.example.com', 'Northbeam', '#6d28d9', 'vibe_enabled']) {
+    for (const value of [
+      PHOTO,
+      'cdn.example.com',
+      'Northbeam',
+      '#6d28d9',
+      'vibe_enabled',
+      'primary_vertical',
+      'capability_packs',
+      'shopping.catalog',
+    ]) {
       assert.equal(
         serialized.includes(value), false,
         `A compiled contract must not contain "${value}" -- presentation is not commerce.`,
@@ -230,6 +251,10 @@ describe('Presentation cannot reach the Commerce Contract', () => {
      * which an image could reach a hash. Rendering with a completely
      * different profile leaves the contract byte-identical. */
     vibeContractView(contract, profile());
+    vibeContractView(contract, profile({
+      primary_vertical: 'lodging',
+      capability_packs: ['lodging.stays', 'food.reservations'],
+    }));
     vibeContractView(contract, emptyMerchantProfile());
 
     assert.equal(await computeContractHash(contract), before);

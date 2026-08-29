@@ -20,7 +20,16 @@ import { slugify } from '../_lib/types';
 import { curatedFallbackFor, starterImport } from '../_lib/importers';
 import { draftDocumentFromLegacyContract, isEmptyDocument } from '../_lib/draft-import';
 import { CoreAdapterError } from '../_lib/core-adapter';
-import { CoreApiError, getMerchantLabWorkspace, saveMerchantLabDraft } from '../_lib/core-api-client';
+import {
+  CoreApiError,
+  getMerchantLabWorkspace,
+  saveMerchantLabDraft,
+  saveMerchantProfile,
+} from '../_lib/core-api-client';
+import {
+  VERTICAL_DEFINITIONS,
+  defaultCapabilityPacks,
+} from '../_lib/vertical-registry';
 import ResolutionPreview from './resolution-preview';
 
 function cls(...items: Array<string | false | undefined>) {
@@ -127,6 +136,8 @@ export default function MerchantOnboarding() {
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [slugEdited, setSlugEdited] = useState(false);
+  const [primaryVertical, setPrimaryVertical] = useState('');
+  const [capabilityPacks, setCapabilityPacks] = useState<readonly string[]>([]);
 
   const [url, setUrl] = useState('');
   const [importKey, setImportKey] = useState('');
@@ -168,7 +179,8 @@ export default function MerchantOnboarding() {
   const fallbackAvailable = useMemo(() => curatedFallbackFor(url) !== null, [url]);
 
   function resetWizard() {
-    setStep(0); setName(''); setSlug(''); setSlugEdited(false); setUrl('');
+    setStep(0); setName(''); setSlug(''); setSlugEdited(false);
+    setPrimaryVertical(''); setCapabilityPacks([]); setUrl('');
     setMapLoading(false); setMapError(null); setPages([]); setSelected({});
     setPhase('idle'); setCrawl(null); setJobId(null); setFailedStage(null); setImportError(null);
     setImported(null); setEnabledTypes({}); setExcluded({}); setError(null);
@@ -267,6 +279,11 @@ export default function MerchantOnboarding() {
     acceptResult(starterImport(url));
   }
 
+  function chooseVertical(verticalId: string) {
+    setPrimaryVertical(verticalId);
+    setCapabilityPacks(defaultCapabilityPacks(verticalId));
+  }
+
   /**
    * Land the onboarding result in the SERVER-BACKED authoring draft.
    *
@@ -283,17 +300,14 @@ export default function MerchantOnboarding() {
     const finalSlug = slugify(effectiveSlug);
     if (!finalSlug) { setError('A workspace address is required.'); return; }
 
-    /* Manual setup carries no imported commerce at all — there is nothing
-     * to write. The Lab bootstraps an empty draft on first open, so this is
-     * just navigation, and it needs no administrator authorization. */
-    if (imported.kind === 'starter') {
-      router.push(`/app/${finalSlug}`);
-      return;
-    }
-
     const flowKey = createFlowKey || (imported.flows?.length === 1 ? imported.flows[0]!.key : '');
-    if (!flowKey) { setError('Select which buyer flow this import defines.'); return; }
-    if (!adminPassword) { setError('The server administrator password is required to save a draft.'); return; }
+    if (imported.kind !== 'starter' && !flowKey) {
+      setError('Select which buyer flow this import defines.'); return;
+    }
+    if (!primaryVertical) { setError('Select the business type for this workspace.'); return; }
+    if (!adminPassword) {
+      setError('The server administrator password is required to save this workspace.'); return;
+    }
 
     const offeringTypes = imported.offeringTypes.filter((t) => enabledTypes[t.key]);
     const typeKeys = new Set(offeringTypes.map((t) => t.key));
@@ -334,6 +348,26 @@ export default function MerchantOnboarding() {
           `A workspace already exists at “${finalSlug}” and has content. `
             + 'Open it instead, or choose another address — this import will not overwrite it.',
         );
+        return;
+      }
+      /* Vertical and capability packs are mutable authoring metadata. They
+       * live in the profile row and are deliberately absent from the draft
+       * compiler, contract hash, resolver and publication path. */
+      await saveMerchantProfile(
+        finalSlug,
+        {
+          ...workspace.profile.document,
+          primary_vertical: primaryVertical,
+          capability_packs: capabilityPacks,
+          display_name: name.trim() || imported.name || finalSlug,
+          ...(url.trim() === '' ? {} : { website_url: url.trim() }),
+          ...(imported.location === undefined ? {} : { location: imported.location }),
+        },
+        adminPassword,
+        { idempotencyKey: `onboarding-profile:${workspace.draft.draft_id}:${workspace.draft.revision}` },
+      );
+      if (imported.kind === 'starter') {
+        router.push(`/app/${finalSlug}`);
         return;
       }
       const projected = await draftDocumentFromLegacyContract(legacyContract, {
@@ -629,9 +663,37 @@ export default function MerchantOnboarding() {
             <div className="max-w-md">
               <h3 className="text-[15px] font-semibold text-zinc-950">Name this business</h3>
               <p className="mt-1 text-[12.5px] text-zinc-500">
-                Both fields can be filled in from your website — you can change them later.
+                Choose the closest business type, then name the workspace. This only shapes
+                setup metadata; it never changes how Core resolves commerce.
               </p>
               <div className="mt-4 space-y-3">
+                <fieldset>
+                  <legend className="mb-1.5 text-[12px] font-medium text-zinc-700">Business type</legend>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    {VERTICAL_DEFINITIONS.map((definition) => (
+                      <label key={definition.id} className={cls(
+                        'cursor-pointer rounded-md border p-2.5',
+                        primaryVertical === definition.id
+                          ? 'border-emerald-600 bg-emerald-50/60'
+                          : 'border-zinc-200 bg-white hover:border-zinc-300',
+                      )}>
+                        <span className="flex items-center gap-2">
+                          <input
+                            type="radio"
+                            name="primary-vertical"
+                            value={definition.id}
+                            checked={primaryVertical === definition.id}
+                            onChange={() => chooseVertical(definition.id)}
+                          />
+                          <span className="text-[12.5px] font-medium text-zinc-900">{definition.label}</span>
+                        </span>
+                        <span className="mt-1.5 block text-[11px] leading-relaxed text-zinc-500">
+                          {definition.onboarding.example}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
                 <label className="block">
                   <span className="mb-1 block text-[12px] font-medium text-zinc-700">Business name</span>
                   <input className={INPUT} value={name} onChange={(e) => setName(e.target.value)}
@@ -644,7 +706,8 @@ export default function MerchantOnboarding() {
                     placeholder="autogenerated" />
                 </label>
               </div>
-              <button type="button" onClick={() => setStep(1)} className={cls('mt-4', BTN_PRIMARY)}>
+              <button type="button" onClick={() => setStep(1)} disabled={!primaryVertical}
+                className={cls('mt-4', BTN_PRIMARY)}>
                 Continue
               </button>
             </div>
@@ -902,6 +965,7 @@ export default function MerchantOnboarding() {
                 {[
                   'a saved draft Commerce Contract, stored on the server',
                   `${Object.values(enabledTypes).filter(Boolean).length} offering categories you can edit and extend`,
+                  `${capabilityPacks.length} capability pack${capabilityPacks.length === 1 ? '' : 's'} enabled as configuration metadata`,
                   'the same workspace on every browser and device',
                   'nothing published until you review it and approve it',
                 ].map((li) => (
@@ -909,8 +973,9 @@ export default function MerchantOnboarding() {
                 ))}
               </ul>
 
-              {imported.kind !== 'starter' && (
-                <div className="mt-4 space-y-3">
+              <div className="mt-4 space-y-3">
+                {imported.kind !== 'starter' && (
+                  <>
                   {(imported.flows?.length ?? 0) !== 1 && (
                     <label className="block">
                       <span className="mb-1 block text-[12px] font-medium text-zinc-700">Buyer flow</span>
@@ -926,20 +991,21 @@ export default function MerchantOnboarding() {
                       </span>
                     </label>
                   )}
-                  <label className="block">
+                  </>
+                )}
+                <label className="block">
                     <span className="mb-1 block text-[12px] font-medium text-zinc-700">
                       Server administrator password
                     </span>
                     <input className={INPUT} type="password" autoComplete="current-password"
                       value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)}
-                      placeholder="Required to save the draft" />
+                      placeholder="Required to save the workspace" />
                     <span className="mt-1 block text-[11.5px] text-zinc-400">
-                      Saving a draft is a merchant-control action, so it uses the same
-                      authorization as every other change to your contract.
+                      Saving onboarding metadata is a merchant-control action, so it uses the
+                      same authorization as every other workspace change.
                     </span>
-                  </label>
-                </div>
-              )}
+                </label>
+              </div>
 
               {error && <p className="mt-3 text-[12px] text-red-600">{error}</p>}
               <div className="mt-4 flex gap-2">

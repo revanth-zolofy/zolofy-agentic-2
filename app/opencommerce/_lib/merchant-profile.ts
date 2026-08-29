@@ -1,5 +1,5 @@
 /* ------------------------------------------------------------------ */
-/*  MERCHANT BUSINESS PROFILE — presentation, not commerce.            */
+/*  MERCHANT BUSINESS PROFILE — presentation + authoring metadata.     */
 /*                                                                     */
 /*  This module defines the one authoring home for everything about a  */
 /*  merchant that is shown rather than computed: the business name a   */
@@ -19,11 +19,18 @@
 /*  hash but would still tie every presentation edit to a publish, and */
 /*  would give a merchant two places to type their own name.           */
 /*                                                                     */
-/*  So presentation is a separate, mutable, server-backed record, and  */
-/*  the buyer surface composes the two at render time.                 */
+/*  Authoring-only vertical/capability metadata lives here for the same */
+/*  reason: it shapes configuration screens but never runtime commerce. */
+/*  So this is a separate, mutable, server-backed record, and the       */
+/*  buyer surface composes the two at render time.                     */
 /*                                                                     */
 /*  Pure and dependency-free: safe in the browser and on the server.   */
 /* ------------------------------------------------------------------ */
+
+import {
+  normalizeCapabilityPacks,
+  verticalDefinition,
+} from './vertical-registry';
 
 /** Presentation media for one offering ITEM, keyed by that item's stable id.
  *  Keying by `id` rather than by position or name is what makes an image
@@ -38,6 +45,10 @@ export type OfferingMedia = {
 };
 
 export type MerchantProfileDocument = {
+  /** Authoring-time classification. Never consulted by Core runtime behavior. */
+  readonly primary_vertical?: string;
+  /** Enabled authoring/configuration packs. These are metadata, not capability claims. */
+  readonly capability_packs: readonly string[];
   /** What a buyer should call this business. Falls back to the slug when
    *  never set — never to another merchant's name. */
   readonly display_name?: string;
@@ -63,7 +74,7 @@ export type MerchantProfileDocument = {
 };
 
 export function emptyMerchantProfile(): MerchantProfileDocument {
-  return { vibe_enabled: false, offering_media: {} };
+  return { capability_packs: [], vibe_enabled: false, offering_media: {} };
 }
 
 /* ── validation ─────────────────────────────────────────────────────── */
@@ -149,6 +160,10 @@ function offeringMedia(value: unknown): Readonly<Record<string, OfferingMedia>> 
  */
 export function parseMerchantProfile(value: unknown): MerchantProfileDocument {
   const source = record(value);
+  const primaryVertical = typeof source.primary_vertical === 'string'
+    && verticalDefinition(source.primary_vertical) !== undefined
+    ? source.primary_vertical
+    : undefined;
   const displayName = text(source.display_name);
   const description = text(source.description, MAX_DESCRIPTION);
   const location = text(source.location);
@@ -157,6 +172,8 @@ export function parseMerchantProfile(value: unknown): MerchantProfileDocument {
   const cover = normalizeMediaUrl(source.cover_image_url);
   const accent = text(source.accent_color, 16);
   return {
+    ...(primaryVertical === undefined ? {} : { primary_vertical: primaryVertical }),
+    capability_packs: normalizeCapabilityPacks(source.capability_packs),
     ...(displayName === undefined ? {} : { display_name: displayName }),
     ...(description === undefined ? {} : { description }),
     ...(location === undefined ? {} : { location }),
@@ -187,6 +204,7 @@ export function bootstrapMerchantProfile(
   metadata: Readonly<Record<string, string>> | undefined,
 ): MerchantProfileDocument {
   return parseMerchantProfile({
+    capability_packs: [],
     display_name: metadata?.merchant_name,
     location: metadata?.location,
     description: metadata?.tagline,

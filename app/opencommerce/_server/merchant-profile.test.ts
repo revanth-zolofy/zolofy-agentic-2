@@ -114,6 +114,8 @@ describe('Business Profile persistence', () => {
   it('starts empty and disabled for a merchant that has never had one', async () => {
     const profile = await getOrCreateMerchantProfile(MERCHANT);
     assert.equal(profile.document.display_name, undefined);
+    assert.equal(profile.document.primary_vertical, undefined);
+    assert.deepEqual(profile.document.capability_packs, []);
     assert.equal(profile.document.vibe_enabled, false);
     assert.deepEqual(profile.document.offering_media, {});
   });
@@ -127,6 +129,34 @@ describe('Business Profile persistence', () => {
     assert.equal(reloaded?.document.display_name, 'Northbeam');
     assert.equal(reloaded?.document.location, 'Lisbon');
     assert.equal(reloaded?.document.vibe_enabled, true);
+  });
+
+  it('persists a primary vertical and allows additional capability packs later', async () => {
+    await saveMerchantProfile({
+      merchantId: MERCHANT,
+      document: {
+        primary_vertical: 'food',
+        capability_packs: ['food.menu'],
+        vibe_enabled: false,
+        offering_media: {},
+      },
+    });
+    await saveMerchantProfile({
+      merchantId: MERCHANT,
+      document: {
+        primary_vertical: 'food',
+        capability_packs: ['food.menu', 'food.reservations', 'shopping.returns'],
+        vibe_enabled: false,
+        offering_media: {},
+      },
+    });
+
+    const reloaded = await readMerchantProfile(MERCHANT);
+    assert.equal(reloaded?.document.primary_vertical, 'food');
+    assert.deepEqual(
+      reloaded?.document.capability_packs,
+      ['food.menu', 'food.reservations', 'shopping.returns'],
+    );
   });
 
   it('normalises on the way in, so what is stored is what will render', async () => {
@@ -168,6 +198,8 @@ describe('Business Profile persistence', () => {
       merchantId: MERCHANT,
       document: {
         display_name: 'Northbeam',
+        primary_vertical: 'shopping',
+        capability_packs: ['shopping.catalog', 'lodging.experiences'],
         cover_image_url: 'https://cdn.example.com/cover.jpg',
         vibe_enabled: true,
         offering_media: { plan_team: { image_url: 'https://cdn.example.com/team.jpg' } },
@@ -176,6 +208,7 @@ describe('Business Profile persistence', () => {
     const after = await readPublishedCoreContract(MERCHANT);
     assert.equal(after?.version, before?.version);
     assert.equal(after?.contract_hash, before?.contract_hash);
+    assert.equal(JSON.stringify(after).includes('shopping.catalog'), false);
     assert.equal(
       JSON.stringify(after).includes('cdn.example.com'), false,
       'no profile content may appear in a published contract',

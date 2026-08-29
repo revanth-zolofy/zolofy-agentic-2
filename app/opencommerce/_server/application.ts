@@ -854,12 +854,12 @@ export async function ensureMerchantExists(merchantId: string): Promise<void> {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Merchant Business Profile — presentation and distribution.          */
+/*  Merchant Business Profile — presentation + authoring metadata.       */
 /*                                                                     */
 /*  Read and written entirely outside the Contract lifecycle. Saving a  */
 /*  profile publishes nothing, compiles nothing, hashes nothing and     */
-/*  touches no Core repository; it is the one place a merchant edits    */
-/*  how their commerce LOOKS, as opposed to what it IS.                */
+/*  touches no Core repository; it holds how commerce looks plus        */
+/*  vertical/capability metadata that shapes authoring screens only.    */
 /* ------------------------------------------------------------------ */
 
 /**

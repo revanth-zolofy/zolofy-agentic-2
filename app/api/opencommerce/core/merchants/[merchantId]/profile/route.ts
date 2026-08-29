@@ -1,5 +1,5 @@
 /**
- * The merchant's Business Profile — presentation and distribution.
+ * The merchant's Business Profile — presentation and authoring metadata.
  *
  * Merchant-control operations, so both methods require the same server
  * administrator authorization every other merchant-control mutation in
@@ -7,6 +7,7 @@
  * `merchantId` route parameter, exactly like the draft routes beside this
  * one.
  *
+ * Vertical and capability-pack fields shape onboarding/configuration only.
  * Nothing here touches a Contract, a hash or a publication gate. A profile
  * save takes effect immediately and does not create a Contract version:
  * changing a logo is not a commercial act. The one field with public
